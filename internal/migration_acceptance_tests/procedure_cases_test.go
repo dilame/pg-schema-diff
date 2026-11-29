@@ -187,8 +187,30 @@ var procedureAcceptanceTestCases = []acceptanceTestCase{
 			"ALTER TABLE \"public\".\"foo\" OWNER TO \"postgres\"",
 			"CREATE VIEW \"public\".\"foo_view\" AS\n SELECT id\n   FROM foo;",
 			"ALTER VIEW \"public\".\"foo_view\" OWNER TO \"postgres\"",
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE PROCEDURE public.count_view(IN v foo_view)\n LANGUAGE sql\nAS $procedure$\n            SELECT v.id;\n            $procedure$\n",
+			"RESET check_function_bodies",
 			"ALTER PROCEDURE \"public\".\"count_view\"(IN v foo_view) OWNER TO \"postgres\"",
+		},
+	},
+	{
+		name:         "create a plpgsql procedure whose body declares a variable of a new view's row type",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foo(id INTEGER);
+            CREATE VIEW foo_view AS SELECT id FROM foo;
+            CREATE PROCEDURE touch_view() LANGUAGE plpgsql AS $$
+                DECLARE
+                    v foo_view;
+                BEGIN
+                    v.id := 1;
+                END;
+                $$;
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
 		},
 	},
 }

@@ -90,7 +90,7 @@ func TestBuildProcName(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := buildProcName(tc.procName, tc.identityArgs, tc.schemaName)
+			result := BuildProcName(tc.procName, tc.identityArgs, tc.schemaName)
 			assert.Equal(t, tc.schemaName, result.SchemaName)
 			assert.Equal(t, tc.expectedEscaped, result.EscapedName)
 		})

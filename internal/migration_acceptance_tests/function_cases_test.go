@@ -73,7 +73,7 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 	},
 	{
-		name:         "Create sql function whose body references a table created in the same plan fails validation",
+		name:         "Create sql function whose string body references a table created in the same plan",
 		oldSchemaDDL: nil,
 		newSchemaDDL: []string{
 			`
@@ -87,9 +87,6 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 		// PostgreSQL resolves the body at CREATE time, and a string-body function records no
 		// reference to the relation it reads, so the plan cannot order the function after the table.
-		// With the body check on (the default) the plan is rejected rather than applied in the wrong
-		// order; a SQL-standard body records the reference and orders correctly.
-		expectedPlanErrorContains: "does not exist",
 	},
 	{
 		name:         "Create functions with quoted names (with conflicting names)",
@@ -815,7 +812,9 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		expectedPlanDDL: []string{
 			"CREATE TABLE \"public\".\"foo\" (\n\t\"id\" integer,\n\t\"name\" text COLLATE \"pg_catalog\".\"default\"\n)",
 			"ALTER TABLE \"public\".\"foo\" OWNER TO \"postgres\"",
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.takes_foo(f foo)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE\nRETURN (f).id\n",
+			"RESET check_function_bodies",
 			"ALTER FUNCTION \"public\".\"takes_foo\"(f foo) OWNER TO \"postgres\"",
 		},
 	},
@@ -841,16 +840,15 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 		// plpgsql resolves a body variable declared as a relation's row type at CREATE time, and that
 		// reference is not recorded in pg_depend, so the plan cannot order the function after the
-		// table. Turn the body check off for this plan, the way pg_dump does, so it is applied rather
-		// than rejected; the default is to check.
-		planOpts: []diff.PlanOpt{
-			diff.WithDisableCheckFunctionBodies(),
-		},
+		// table. The plan creates its routines with the body check off, the way pg_dump does, and
+		// validation checks each body once the plan has run.
 		expectedHazardTypes: []diff.MigrationHazardType{
 			diff.MigrationHazardTypeHasUntrackableDependencies,
 		},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.body_refs_foo()\n RETURNS integer\n LANGUAGE plpgsql\nAS $function$\n                DECLARE\n                    v foo;\n                BEGIN\n                    v.id := 1;\n                    RETURN v.id;\n                END;\n                $function$\n",
+			"RESET check_function_bodies",
 			"ALTER FUNCTION \"public\".\"body_refs_foo\"() OWNER TO \"postgres\"",
 			"CREATE TABLE \"public\".\"foo\" (\n\t\"id\" integer\n)",
 			"ALTER TABLE \"public\".\"foo\" OWNER TO \"postgres\"",
@@ -874,7 +872,9 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		expectedPlanDDL: []string{
 			"CREATE TABLE \"public\".\"foo\" (\n\t\"id\" integer\n)",
 			"ALTER TABLE \"public\".\"foo\" OWNER TO \"postgres\"",
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.returns_foo()\n RETURNS TABLE(whole foo)\n LANGUAGE sql\n IMMUTABLE\nAS $function$ SELECT f FROM foo f $function$\n",
+			"RESET check_function_bodies",
 			"ALTER FUNCTION \"public\".\"returns_foo\"() OWNER TO \"postgres\"",
 		},
 	},
@@ -899,7 +899,9 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 			"ALTER TABLE \"public\".\"foo\" OWNER TO \"postgres\"",
 			"CREATE VIEW \"public\".\"foo_view\" AS\n SELECT id\n   FROM foo;",
 			"ALTER VIEW \"public\".\"foo_view\" OWNER TO \"postgres\"",
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.takes_view(v foo_view)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE\nRETURN (v).id\n",
+			"RESET check_function_bodies",
 			"ALTER FUNCTION \"public\".\"takes_view\"(v foo_view) OWNER TO \"postgres\"",
 		},
 	},
@@ -1067,6 +1069,175 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		`},
 		// The SQL-standard body records the function it calls, so it is dropped before that function
 		// and created again after it, with its owner, grants and comment.
+	},
+	{
+		name:         "create a plpgsql function that returns one new table's row type and declares a variable of another's",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE SCHEMA pool;
+            CREATE SCHEMA pool_core;
+            CREATE TABLE pool.domain(id INTEGER, hostname TEXT);
+            CREATE TABLE pool.purchase_order(id INTEGER, domain_count INTEGER);
+            CREATE FUNCTION pool_core.create_domain(p_purchase_order_id INTEGER, p_hostname TEXT)
+                RETURNS pool.domain
+                LANGUAGE plpgsql
+                AS $$
+                DECLARE
+                    v_order  pool.purchase_order;
+                    v_domain pool.domain;
+                BEGIN
+                    SELECT purchase_order.* INTO v_order
+                    FROM pool.purchase_order purchase_order
+                    WHERE purchase_order.id = p_purchase_order_id;
+                    v_domain.id := v_order.domain_count;
+                    v_domain.hostname := p_hostname;
+                    RETURN v_domain;
+                END;
+                $$;
+			`,
+		},
+		// The RETURNS type orders the function after pool.domain, but the type of a variable is named
+		// only in the body, which PostgreSQL resolves at CREATE time and records nowhere the plan can
+		// read.
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name:         "create a plpgsql function whose body declares a variable with a new table's %ROWTYPE",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foo(id INTEGER);
+            CREATE FUNCTION body_rowtype_foo() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$
+                DECLARE
+                    v foo%ROWTYPE;
+                BEGIN
+                    v.id := 1;
+                    RETURN v.id;
+                END;
+                $$;
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name:         "create a plpgsql function whose nested block declares a variable with a new table column's %TYPE",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foo(id INTEGER);
+            CREATE FUNCTION body_column_type_foo() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$
+                BEGIN
+                    DECLARE
+                        v foo.id%TYPE := 1;
+                    BEGIN
+                        RETURN v;
+                    END;
+                END;
+                $$;
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name: "replace a plpgsql function whose new body declares a variable of a new table's row type",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION body_refs_foo() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN 1; END; $$;
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foo(id INTEGER);
+            CREATE FUNCTION body_refs_foo() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$
+                DECLARE
+                    v foo;
+                BEGIN
+                    v.id := 2;
+                    RETURN v.id;
+                END;
+                $$;
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name:         "create a table whose column default calls a function whose body declares a variable of that table's row type",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            SET check_function_bodies = off;
+            CREATE FUNCTION next_foo_id() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$
+                DECLARE
+                    v foo;
+                BEGIN
+                    SELECT foo.* INTO v FROM foo ORDER BY id DESC LIMIT 1;
+                    RETURN COALESCE(v.id, 0) + 1;
+                END;
+                $$;
+            CREATE TABLE foo(id INTEGER DEFAULT next_foo_id());
+			`,
+		},
+		// The table needs the function (its default calls it) and the function's body needs the
+		// table's row type, so no order of the two creates satisfies the body check; the body is
+		// checked once both exist.
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name:         "a function whose body declares a variable of a type that exists nowhere fails validation",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			// The target can only hold such a function if it was created without the body check.
+			`
+            SET check_function_bodies = off;
+            CREATE TABLE foo(id INTEGER);
+            CREATE FUNCTION body_refs_missing() RETURNS INTEGER
+                LANGUAGE plpgsql
+                AS $$
+                DECLARE
+                    v no_such_type;
+                BEGIN
+                    RETURN 1;
+                END;
+                $$;
+			`,
+		},
+		// The plan creates the function with the body check off; validation checks the body after the
+		// plan has run, and that check is what rejects it.
+		expectedPlanErrorContains: `checking the body of "public"."body_refs_missing"(): ERROR: type "no_such_type" does not exist`,
+	},
+	{
+		name:         "a sql function whose string body reads a relation that exists nowhere fails validation",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            SET check_function_bodies = off;
+            CREATE FUNCTION count_missing() RETURNS BIGINT
+                LANGUAGE sql
+                AS $$ SELECT count(*) FROM no_such_table $$;
+			`,
+		},
+		expectedPlanErrorContains: `checking the body of "public"."count_missing"(): ERROR: relation "no_such_table" does not exist`,
 	},
 }
 

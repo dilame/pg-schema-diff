@@ -33,15 +33,14 @@ var (
 
 type (
 	planOptions struct {
-		tempDbFactory              tempdb.Factory
-		dataPackNewTables          bool
-		ignoreChangesToColOrder    bool
-		logger                     log.Logger
-		validatePlan               bool
-		getSchemaOpts              []schema.GetSchemaOpt
-		randReader                 io.Reader
-		noConcurrentIndexOps       bool
-		disableCheckFunctionBodies bool
+		tempDbFactory           tempdb.Factory
+		dataPackNewTables       bool
+		ignoreChangesToColOrder bool
+		logger                  log.Logger
+		validatePlan            bool
+		getSchemaOpts           []schema.GetSchemaOpt
+		randReader              io.Reader
+		noConcurrentIndexOps    bool
 	}
 
 	PlanOpt func(opts *planOptions)
@@ -74,16 +73,6 @@ func WithRespectColumnOrder() PlanOpt {
 func WithDoNotValidatePlan() PlanOpt {
 	return func(opts *planOptions) {
 		opts.validatePlan = false
-	}
-}
-
-// WithDisableCheckFunctionBodies runs plan validation with the check_function_bodies session setting off, so
-// PostgreSQL does not resolve the references a routine's body makes at CREATE time. The default is on, which is how
-// the migration will run; use this only when the plan creates a routine whose body names an object the plan cannot
-// order before it.
-func WithDisableCheckFunctionBodies() PlanOpt {
-	return func(opts *planOptions) {
-		opts.disableCheckFunctionBodies = true
 	}
 }
 
@@ -225,9 +214,12 @@ func generateMigrationStatements(oldSchema, newSchema schema.Schema, planOptions
 	recreatedViews := make(map[string]bool)
 	for {
 		statements, err := generateMigrationStatementsRecreatingViews(oldSchema, newSchema, planOptions, recreatedViews)
+		if err == nil {
+			return deferRoutineBodyChecks(newSchema, statements), nil
+		}
 		var cycleErr *graph.CycleError
-		if err == nil || !errors.As(err, &cycleErr) {
-			return statements, err
+		if !errors.As(err, &cycleErr) {
+			return nil, err
 		}
 		if !recreateViewsOnCycle(oldSchema, newSchema, cycleErr.OnCycle, recreatedViews) {
 			return nil, err
@@ -312,8 +304,11 @@ func assertValidPlan(ctx context.Context,
 				return fmt.Errorf("inserting schema in temporary database: %w", err)
 			}
 
-			if err := executeStatementsIgnoreTimeouts(gctx, tempDb.ConnPool, plan.Statements, planOptions.disableCheckFunctionBodies); err != nil {
+			if err := executeStatementsIgnoreTimeouts(gctx, tempDb.ConnPool, plan.Statements); err != nil {
 				return fmt.Errorf("running migration plan: %w", err)
+			}
+			if err := assertRoutineBodiesCompile(gctx, tempDb.ConnPool, routinesDefinedBy(newSchema, plan.Statements)); err != nil {
+				return fmt.Errorf("checking the bodies of the routines the plan creates: %w", err)
 			}
 
 			var err error
@@ -413,12 +408,10 @@ func setSchemaForEmptyDatabase(ctx context.Context, emptyDb *tempdb.Database, ta
 		return fmt.Errorf("building schema diff: %w", err)
 	}
 	// This reconstructs the schema that already exists in the source database, and the tool only has
-	// to reach the same state, not the same statement order. A legacy string-body routine records no
-	// reference to the relation its body reads, so its create cannot be ordered after that relation;
-	// turn the body check off here, as pg_dump does, so a source schema that still has such routines
-	// can be reconstructed. The plan itself is still applied with the caller's setting (see
-	// assertValidPlan), which is on by default.
-	if err := executeStatementsIgnoreTimeouts(ctx, emptyDb.ConnPool, statements, true); err != nil {
+	// to reach the same state. Its routines are created with the body check off, as every plan's are
+	// (see deferRoutineBodyChecks); their bodies are not checked afterwards, because they are the
+	// source's and not the plan's.
+	if err := executeStatementsIgnoreTimeouts(ctx, emptyDb.ConnPool, statements); err != nil {
 		return fmt.Errorf("executing statements: %w\n%# v", err, pretty.Formatter(statements))
 	}
 	return nil
@@ -565,7 +558,7 @@ func schemaFromFreshTempDb(
 
 // executeStatementsIgnoreTimeouts executes the statements using the sql connection but ignores any provided timeouts.
 // This function is currently used to validate migration plans.
-func executeStatementsIgnoreTimeouts(ctx context.Context, connPool *sql.DB, statements []Statement, disableCheckFunctionBodies bool) error {
+func executeStatementsIgnoreTimeouts(ctx context.Context, connPool *sql.DB, statements []Statement) error {
 	conn, err := connPool.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("getting connection from pool: %w", err)
@@ -576,16 +569,11 @@ func executeStatementsIgnoreTimeouts(ctx context.Context, connPool *sql.DB, stat
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION statement_timeout = %d", (10*time.Second).Milliseconds())); err != nil {
 		return fmt.Errorf("setting statement timeout: %w", err)
 	}
-	// PostgreSQL validates a routine's body at CREATE time (the check_function_bodies session
-	// setting) unless it is turned off. Set it explicitly to the caller's choice rather than only
-	// turning it off: the connection comes from a pool and keeps a previous caller's setting, so a
-	// step that reconstructed a schema with the check off would otherwise leak that into the plan
-	// apply on the same connection.
-	checkFunctionBodies := "on"
-	if disableCheckFunctionBodies {
-		checkFunctionBodies = "off"
-	}
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION check_function_bodies = %s", checkFunctionBodies)); err != nil {
+	// The statements run with the session the migration starts with: check_function_bodies on. The
+	// connection comes from a pool and keeps a previous caller's session state, and a plan that stopped
+	// between its own `SET check_function_bodies = off` and its `RESET` left the check off, so the
+	// setting is restored explicitly rather than assumed.
+	if _, err := conn.ExecContext(ctx, "SET SESSION check_function_bodies = on"); err != nil {
 		return fmt.Errorf("setting check_function_bodies: %w", err)
 	}
 	// Due to the way *sql.Db works, when a statement_timeout is set for the session, it will NOT reset

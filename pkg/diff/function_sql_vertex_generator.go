@@ -223,8 +223,9 @@ func (f *functionSQLVertexGenerator) GetAddAlterDependencies(newFunction, oldFun
 	}
 	// A `LANGUAGE sql` function's body is not ordered after the relations it reads. PostgreSQL
 	// resolves those references at CREATE time but records none of them in pg_depend for a
-	// string-body function, so the plan cannot see them; a SQL-standard body (`BEGIN ATOMIC`)
-	// records them and does get ordered. A blanket "after every table and sequence" is harmful: it
+	// string-body function, so the plan cannot see them, and creates the function with the body check
+	// off instead (see deferRoutineBodyChecks); a SQL-standard body (`BEGIN ATOMIC`) records them and
+	// does get ordered. A blanket "after every table and sequence" is harmful: it
 	// closes a cycle with any table that must precede the function (a policy calling it, a domain's
 	// CHECK calling it). The row type of a relation referenced by the signature — an argument type,
 	// the RETURNS type, or a RETURNS TABLE column — is resolved at CREATE time, so the relation must

@@ -306,10 +306,9 @@ func applyDDL(db *pgengine.DB, ddl []string) error {
 }
 
 func applyPlan(db *pgengine.DB, plan diff.Plan) error {
-	// PostgreSQL validates a routine's body at CREATE time, resolving references the body makes to
-	// relations and types, and records none of them in pg_depend — so a plan cannot order them.
-	// Apply the plan the way the CLI and pg_dump do: with check_function_bodies disabled.
-	ddl := []string{"SET SESSION check_function_bodies = false"}
+	// The plan runs on a session with the default settings, the way a migration does: whatever the
+	// plan needs from the session (the body check off while it creates its routines) it sets itself.
+	var ddl []string
 	for _, stmt := range plan.Statements {
 		ddl = append(ddl, stmt.ToSQL())
 	}
