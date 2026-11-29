@@ -191,7 +191,9 @@ var defaultPrivilegeAcceptanceTestCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION schema_1.private_value()\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE\nRETURN 1\n",
+			"RESET check_function_bodies",
 			"ALTER FUNCTION \"schema_1\".\"private_value\"() OWNER TO \"postgres\"",
 			"REVOKE EXECUTE ON FUNCTION \"schema_1\".\"private_value\"() FROM \"app_user\"",
 		},

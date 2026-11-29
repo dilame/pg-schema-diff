@@ -54,6 +54,7 @@ func (p procedureSQLVertexGenerator) Add(s schema.Procedure) (partialSQLGraph, e
 		DDL:         s.Def,
 		Timeout:     statementTimeoutDefault,
 		LockTimeout: lockTimeoutDefault,
+		routine:     &s.SchemaQualifiedName,
 		Hazards: []MigrationHazard{{
 			Type: MigrationHazardTypeHasUntrackableDependencies,
 			Message: "Dependencies of procedures are not tracked by Postgres. " +

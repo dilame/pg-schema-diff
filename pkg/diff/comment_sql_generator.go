@@ -112,7 +112,7 @@ func commentTargetType(name schema.SchemaQualifiedName) string {
 }
 
 // commentTargetFunction formats `FUNCTION <fq-with-args>`. SchemaQualifiedName.EscapedName
-// for a Function already includes the argument signature (see schema.buildProcName).
+// for a Function already includes the argument signature (see schema.BuildProcName).
 func commentTargetFunction(name schema.SchemaQualifiedName) string {
 	return fmt.Sprintf("FUNCTION %s", name.GetFQEscapedName())
 }

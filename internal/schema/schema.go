@@ -2270,7 +2270,7 @@ func (s *schemaFetcher) buildFunction(ctx context.Context, rawFunction queries.G
 	}
 
 	return Function{
-		SchemaQualifiedName:      buildProcName(rawFunction.FuncName, rawFunction.FuncIdentityArguments, rawFunction.FuncSchemaName),
+		SchemaQualifiedName:      BuildProcName(rawFunction.FuncName, rawFunction.FuncIdentityArguments, rawFunction.FuncSchemaName),
 		Owner:                    rawFunction.Owner,
 		FunctionDef:              rawFunction.FuncDef,
 		Language:                 rawFunction.FuncLang,
@@ -2317,7 +2317,7 @@ func (s *schemaFetcher) fetchDependsOnFunctions(ctx context.Context, systemCatal
 
 	var functionNames []SchemaQualifiedName
 	for _, rawFunction := range dependsOnFunctions {
-		functionNames = append(functionNames, buildProcName(rawFunction.FuncName, rawFunction.FuncIdentityArguments, rawFunction.FuncSchemaName))
+		functionNames = append(functionNames, BuildProcName(rawFunction.FuncName, rawFunction.FuncIdentityArguments, rawFunction.FuncSchemaName))
 	}
 
 	return functionNames, nil
@@ -2367,7 +2367,7 @@ func (s *schemaFetcher) fetchProcedures(ctx context.Context) ([]Procedure, error
 			return nil, fmt.Errorf("fetchDependsOnRelations(%s): %w", rawProcedure.Oid, err)
 		}
 		p := Procedure{
-			SchemaQualifiedName:     buildProcName(rawProcedure.FuncName, rawProcedure.FuncIdentityArguments, rawProcedure.FuncSchemaName),
+			SchemaQualifiedName:     BuildProcName(rawProcedure.FuncName, rawProcedure.FuncIdentityArguments, rawProcedure.FuncSchemaName),
 			Owner:                   rawProcedure.Owner,
 			Def:                     rawProcedure.FuncDef,
 			Description:             rawProcedure.Description,
@@ -2597,7 +2597,7 @@ func (s *schemaFetcher) fetchTriggers(ctx context.Context) ([]Trigger, error) {
 		triggers = append(triggers, Trigger{
 			EscapedName:       EscapeIdentifier(rawTrigger.TriggerName),
 			OwningTable:       buildNameFromUnescaped(rawTrigger.OwningTableName, rawTrigger.OwningTableSchemaName),
-			Function:          buildProcName(rawTrigger.FuncName, rawTrigger.FuncIdentityArguments, rawTrigger.FuncSchemaName),
+			Function:          BuildProcName(rawTrigger.FuncName, rawTrigger.FuncIdentityArguments, rawTrigger.FuncSchemaName),
 			GetTriggerDefStmt: GetTriggerDefStatement(rawTrigger.TriggerDef),
 			IsConstraint:      rawTrigger.IsConstraint,
 			Description:       rawTrigger.Description,
@@ -3083,8 +3083,6 @@ func parseJSONPrivileges(vals []string) ([]Privilege, error) {
 	return out, nil
 }
 
-// buildProcName is used to build the schema qualified name for a proc (function, procedure), i.e., anything
-// identified by a name AND its arguments.
 // parseJSONFunctionNames parses the JSON objects of schema, name and identity arguments a query
 // returns for the functions an object depends on, sorted and without duplicates.
 func parseJSONFunctionNames(vals []string) ([]SchemaQualifiedName, error) {
@@ -3098,7 +3096,7 @@ func parseJSONFunctionNames(vals []string) ([]SchemaQualifiedName, error) {
 		if err := json.Unmarshal([]byte(v), &f); err != nil {
 			return nil, fmt.Errorf("json.Unmarshal(%q, function name): %w", v, err)
 		}
-		out = append(out, buildProcName(f.Name, f.IdentityArguments, f.Schema))
+		out = append(out, BuildProcName(f.Name, f.IdentityArguments, f.Schema))
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -3106,7 +3104,10 @@ func parseJSONFunctionNames(vals []string) ([]SchemaQualifiedName, error) {
 	return sortSchemaObjectsByName(dedupeSchemaQualifiedNames(out)), nil
 }
 
-func buildProcName(name, identityArguments, schemaName string) SchemaQualifiedName {
+// BuildProcName builds the schema qualified name for a proc (function, procedure), i.e., anything
+// identified by a name AND its arguments, from its unescaped name and its
+// pg_get_function_identity_arguments.
+func BuildProcName(name, identityArguments, schemaName string) SchemaQualifiedName {
 	return SchemaQualifiedName{
 		SchemaName:  schemaName,
 		EscapedName: fmt.Sprintf("%s(%s)", EscapeIdentifier(name), identityArguments),

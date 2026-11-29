@@ -40,7 +40,22 @@ feature areas on top of it:
   recreated composite types or domains), or whose body reads a re-created view
   or materialized view, with dependent object re-creation
 - SQL-standard function bodies (`BEGIN ATOMIC`), canonical function and view
-  definition comparison, plan validation with `check_function_bodies` disabled
+  definition comparison
+- Routine bodies that name what the same plan creates. PostgreSQL checks a
+  routine's body at `CREATE` (`check_function_bodies`): a PL/pgSQL body's
+  variable types, `%TYPE` and `%ROWTYPE`, and every relation and type a
+  string-body SQL routine's queries name, must exist, and none of these
+  references is recorded where the plan can order by it. A plan that creates,
+  replaces or re-creates a routine therefore turns the check off with
+  `SET check_function_bodies = off` right before the first such statement and
+  `RESET`s it right after the last, as `pg_dump` does; these two statements are
+  part of the plan and are applied with it. Plan validation then checks the body
+  of every routine the plan creates with the check on, by calling its language's
+  validator once the whole plan has run, so a body that names something the
+  migrated schema does not have fails the plan. This is the only place the
+  bodies are checked: with plan validation disabled
+  (`--disable-plan-validation`), a wrong body is checked nowhere. A `BEGIN ATOMIC` body is checked
+  at `CREATE` whatever the setting and is ordered after what it reads
 - Schema-qualified object support, table persistence drift, ordering fixes
   (policies in their own vertex, routines after signature relations, a
   policy's drop or change before the drop of a relation its old expression
