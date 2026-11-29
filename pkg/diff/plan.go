@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 type MigrationHazardType = string
@@ -50,6 +52,11 @@ type Statement struct {
 	// database instance. This is useful for statements that depend on entities (like roles) that won't exist
 	// in the temp DB.
 	SkipValidation bool
+
+	// routine is the function or procedure this statement creates, replaces or re-creates; nil for any
+	// other statement. The routine generators set it, and the body check reads it (see
+	// routine_body_check.go).
+	routine *schema.SchemaQualifiedName
 }
 
 func (s Statement) MarshalJSON() ([]byte, error) {

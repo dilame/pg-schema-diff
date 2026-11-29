@@ -224,7 +224,9 @@ func createPlanOptionsFlags(cmd *cobra.Command) *planOptionsFlags {
 
 	cmd.Flags().BoolVar(&flags.dataPackNewTables, "data-pack-new-tables", true, "If set, will data pack new tables in the plan to minimize table size (re-arranges columns).")
 	cmd.Flags().BoolVar(&flags.disablePlanValidation, "disable-plan-validation", false, "If set, will disable plan validation. Plan validation runs the migration against a temporary"+
-		"database with an identical schema to the original, asserting that the generated plan actually migrates the schema to the desired target.")
+		"database with an identical schema to the original, asserting that the generated plan actually migrates the schema to the desired target. "+
+		"It is also the only place the bodies of the routines the plan creates are checked (the plan creates them with check_function_bodies off), "+
+		"so with validation disabled a wrong routine body is checked nowhere.")
 	cmd.Flags().BoolVar(&flags.noConcurrentIndexOps, "no-concurrent-index-ops", false, "If set, will disable the use of CONCURRENTLY in CREATE INDEX and DROP INDEX statements. "+
 		"This may result in longer lock times and potential downtime during migrations.")
 

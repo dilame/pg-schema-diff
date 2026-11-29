@@ -69,7 +69,8 @@ func WithRespectColumnOrder() PlanOpt {
 }
 
 // WithDoNotValidatePlan disables plan validation, where the migration plan is tested against a temporary database
-// instance.
+// instance. Validation is also the only place the bodies of the routines the plan creates are checked (the plan
+// creates them with check_function_bodies off), so without it a wrong routine body is checked nowhere.
 func WithDoNotValidatePlan() PlanOpt {
 	return func(opts *planOptions) {
 		opts.validatePlan = false
@@ -215,7 +216,7 @@ func generateMigrationStatements(oldSchema, newSchema schema.Schema, planOptions
 	for {
 		statements, err := generateMigrationStatementsRecreatingViews(oldSchema, newSchema, planOptions, recreatedViews)
 		if err == nil {
-			return deferRoutineBodyChecks(newSchema, statements), nil
+			return deferRoutineBodyChecks(statements), nil
 		}
 		var cycleErr *graph.CycleError
 		if !errors.As(err, &cycleErr) {
@@ -307,7 +308,7 @@ func assertValidPlan(ctx context.Context,
 			if err := executeStatementsIgnoreTimeouts(gctx, tempDb.ConnPool, plan.Statements); err != nil {
 				return fmt.Errorf("running migration plan: %w", err)
 			}
-			if err := assertRoutineBodiesCompile(gctx, tempDb.ConnPool, routinesDefinedBy(newSchema, plan.Statements)); err != nil {
+			if err := assertRoutineBodiesCompile(gctx, tempDb.ConnPool, routinesDefinedBy(plan.Statements)); err != nil {
 				return fmt.Errorf("checking the bodies of the routines the plan creates: %w", err)
 			}
 

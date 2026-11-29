@@ -52,7 +52,9 @@ feature areas on top of it:
   part of the plan and are applied with it. Plan validation then checks the body
   of every routine the plan creates with the check on, by calling its language's
   validator once the whole plan has run, so a body that names something the
-  migrated schema does not have fails the plan. A `BEGIN ATOMIC` body is checked
+  migrated schema does not have fails the plan. This is the only place the
+  bodies are checked: with plan validation disabled
+  (`--disable-plan-validation`), a wrong body is checked nowhere. A `BEGIN ATOMIC` body is checked
   at `CREATE` whatever the setting and is ordered after what it reads
 - Schema-qualified object support, table persistence drift, ordering fixes
   (policies in their own vertex, routines after signature relations, a

@@ -29,11 +29,10 @@ const (
 // deferRoutineBodyChecks turns the body check off right before the first statement that creates a
 // routine and restores it right after the last one. A plan that creates no routine is returned as
 // it is.
-func deferRoutineBodyChecks(newSchema schema.Schema, statements []Statement) []Statement {
-	definitions := routineDefinitions(newSchema)
+func deferRoutineBodyChecks(statements []Statement) []Statement {
 	first, last := -1, -1
 	for i, stmt := range statements {
-		if _, ok := definitions[stmt.DDL]; ok {
+		if stmt.routine != nil {
 			if first < 0 {
 				first = i
 			}
@@ -60,37 +59,19 @@ func deferRoutineBodyChecks(newSchema schema.Schema, statements []Statement) []S
 	return out
 }
 
-// routinesDefinedBy returns the routines of newSchema whose definition is a statement of the plan:
-// the routines the plan creates, replaces or re-creates. A routine's create statement is its
-// definition as the schema holds it, so the match is exact.
-func routinesDefinedBy(newSchema schema.Schema, statements []Statement) []schema.SchemaQualifiedName {
-	definitions := routineDefinitions(newSchema)
+// routinesDefinedBy returns the routines the plan creates, replaces or re-creates: the routines
+// whose generator marked a statement of the plan.
+func routinesDefinedBy(statements []Statement) []schema.SchemaQualifiedName {
 	var routines []schema.SchemaQualifiedName
 	seen := make(map[string]bool)
 	for _, stmt := range statements {
-		routine, ok := definitions[stmt.DDL]
-		if !ok || seen[routine.GetFQEscapedName()] {
+		if stmt.routine == nil || seen[stmt.routine.GetFQEscapedName()] {
 			continue
 		}
-		seen[routine.GetFQEscapedName()] = true
-		routines = append(routines, routine)
+		seen[stmt.routine.GetFQEscapedName()] = true
+		routines = append(routines, *stmt.routine)
 	}
 	return routines
-}
-
-func routineDefinitions(s schema.Schema) map[string]schema.SchemaQualifiedName {
-	definitions := make(map[string]schema.SchemaQualifiedName, len(s.Functions)+len(s.Procedures))
-	for _, f := range s.Functions {
-		if f.FunctionDef != "" {
-			definitions[f.FunctionDef] = f.SchemaQualifiedName
-		}
-	}
-	for _, p := range s.Procedures {
-		if p.Def != "" {
-			definitions[p.Def] = p.SchemaQualifiedName
-		}
-	}
-	return definitions
 }
 
 // assertRoutineBodiesCompile checks the body of each routine with check_function_bodies on, by

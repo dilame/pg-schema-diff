@@ -55,6 +55,7 @@ func (f *functionSQLVertexGenerator) addStatements(function schema.Function, wit
 		Timeout:     statementTimeoutDefault,
 		LockTimeout: lockTimeoutDefault,
 		Hazards:     hazards,
+		routine:     &function.SchemaQualifiedName,
 	}}
 	stmts = append(stmts, ownerDDLForAdd(ownershipTarget("FUNCTION", function.SchemaQualifiedName), function.Owner)...)
 	stmts = append(stmts, commentDDLForAdd(commentTargetFunction(function.SchemaQualifiedName), function.Description)...)
