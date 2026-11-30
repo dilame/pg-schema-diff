@@ -857,8 +857,9 @@ var (
 	triggerToOrReplaceRegex = regexp.MustCompile("^(CREATE )(.*)$")
 )
 
-// GetTriggerDefStatement is the output of pg_get_triggerdef. It is a `CREATE TRIGGER` statement that will create
-// the trigger. This statement does not contain `OR REPLACE`
+// GetTriggerDefStatement is the output of pg_get_triggerdef, with every OR or AND nested in the first
+// argument of the same operator kept nested (keepNestedChains). It is a `CREATE TRIGGER` statement that creates the
+// trigger with exactly the condition it was read from. This statement does not contain `OR REPLACE`
 type GetTriggerDefStatement string
 
 func (g GetTriggerDefStatement) ToCreateOrReplace() (string, error) {
@@ -908,8 +909,8 @@ type Trigger struct {
 	EscapedName string
 	OwningTable SchemaQualifiedName
 	Function    SchemaQualifiedName
-	// GetTriggerDefStmt is the statement required to completely (re)create the trigger, as returned
-	// by pg_get_triggerdef
+	// GetTriggerDefStmt is the statement required to completely (re)create the trigger; see
+	// GetTriggerDefStatement
 	GetTriggerDefStmt GetTriggerDefStatement
 	IsConstraint      bool
 	// Description is the comment attached to the trigger (pg_description). Empty means no comment.
@@ -2598,7 +2599,7 @@ func (s *schemaFetcher) fetchTriggers(ctx context.Context) ([]Trigger, error) {
 			EscapedName:       EscapeIdentifier(rawTrigger.TriggerName),
 			OwningTable:       buildNameFromUnescaped(rawTrigger.OwningTableName, rawTrigger.OwningTableSchemaName),
 			Function:          BuildProcName(rawTrigger.FuncName, rawTrigger.FuncIdentityArguments, rawTrigger.FuncSchemaName),
-			GetTriggerDefStmt: GetTriggerDefStatement(rawTrigger.TriggerDef),
+			GetTriggerDefStmt: GetTriggerDefStatement(keepNestedChains(rawTrigger.TriggerDef)),
 			IsConstraint:      rawTrigger.IsConstraint,
 			Description:       rawTrigger.Description,
 			Enabled:           rawTrigger.Enabled,
