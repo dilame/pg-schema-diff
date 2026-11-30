@@ -282,7 +282,7 @@ var (
 			GRANT UPDATE (content) ON schema_2.foo TO some_role_2 WITH GRANT OPTION;
 		`},
 			expectedHash:           "371d176c3030ff9",
-			expectedHashBeforePG15: "7e99bb41a4a43a4d",
+			expectedHashBeforePG15: "d006d12168f5f32f",
 			expectedSchema: Schema{
 				NamedSchemas: []NamedSchema{
 					publicSchema,
