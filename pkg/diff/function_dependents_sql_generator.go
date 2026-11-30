@@ -18,10 +18,11 @@ import (
 // Each such table gets a pair of vertices. The release vertex detaches the table's objects from
 // the function before it is dropped: it drops the policies that call it and the column defaults
 // that call it. The restore vertex runs after the new function exists and the table has reached its
-// new shape, and attaches what the target declares in their place: each policy with its command,
-// roles, USING and WITH CHECK expressions and comment, and each column default. The table's own
-// diff no longer carries those objects, so it neither alters a policy the release drops nor sets a
-// default the restore sets.
+// new shape, and sets each column default the target declares in place of a released one. A
+// released policy the target still declares is created by the table's policy vertex like any other
+// new policy (see tablePoliciesSQLVertexGenerator), so it comes before RLS is enabled on the table.
+// The table's own diff no longer carries what the release drops: it neither alters a policy the
+// release drops nor sets a default the restore sets.
 //
 // A check constraint or an index that calls such a function is not re-created. Re-adding a check
 // constraint validates every row of the table, and rebuilding an index takes as long as the table
@@ -35,7 +36,8 @@ type functionDependentsRebind struct {
 	newTable schema.Table
 
 	// policies are the table's policies, in the old schema, that call a dropped function. The ones
-	// the new schema still declares under the same name are created again by the restore vertex.
+	// the new schema still declares under the same name are created again by the table's policy
+	// vertex: detachFunctionDependents leaves them in the table's diff as new policies.
 	policies []schema.Policy
 	// columns are the table's columns, in the old schema, whose default calls a dropped function.
 	// The ones the new schema still declares with a default get it set again by the restore vertex.
@@ -222,6 +224,13 @@ func detachFunctionDependents(
 		}
 		if len(detachedPolicies) > 0 {
 			td.policiesDiff = withoutPolicies(td.policiesDiff, detachedPolicies)
+			// The release drops the old policy; the one the new schema declares under the same name is
+			// then a new policy of the table.
+			for _, p := range td.new.Policies {
+				if detachedPolicies[p.GetName()] {
+					td.policiesDiff.adds = append(td.policiesDiff.adds, p)
+				}
+			}
 		}
 
 		detachedColumns := make(map[string]bool)
@@ -293,51 +302,23 @@ func (r functionDependentsRebind) partialGraph() (partialSQLGraph, error) {
 	releaseId := buildFunctionDependentsVertexId(tableName, diffTypeDelete)
 	restoreId := buildFunctionDependentsVertexId(tableName, diffTypeAddAlter)
 
-	oldTable := r.oldTable
-	policyGenerator, err := newPolicySQLVertexGenerator(&oldTable, r.newTable)
-	if err != nil {
-		return partialSQLGraph{}, fmt.Errorf("creating policy sql vertex generator: %w", err)
-	}
-	newPoliciesByName := buildSchemaObjByNameMap(r.newTable.Policies)
+	policies := policySQL{table: tableName}
 	newColumnsByName := buildSchemaObjByNameMap(r.newTable.Columns)
 
 	var releaseStmts, restoreStmts []Statement
 	deps := []dependency{
 		mustRun(releaseId).before(restoreId),
-		// The release runs before the table's own statements, which may drop a column whose
+		// The release runs before the table's own statements, which may alter a column whose
 		// default it detaches; the restore runs after them, once every column it sets a default on
-		// or a policy reads exists.
+		// exists.
 		mustRun(releaseId).before(buildTableVertexId(tableName, diffTypeAddAlter)),
 		mustRun(restoreId).after(buildTableVertexId(tableName, diffTypeAddAlter)),
 	}
 
 	for _, p := range r.policies {
-		g, err := policyGenerator.Delete(p)
-		if err != nil {
-			return partialSQLGraph{}, fmt.Errorf("generating drop of policy %s: %w", p.EscapedName, err)
-		}
-		releaseStmts = append(releaseStmts, g.statements()...)
+		releaseStmts = append(releaseStmts, policies.drop(p))
 		for _, f := range p.DependsOnFunctions {
 			deps = append(deps, mustRun(releaseId).before(buildFunctionVertexId(f, diffTypeDelete)))
-		}
-
-		newPolicy, ok := newPoliciesByName[p.GetName()]
-		if !ok {
-			continue
-		}
-		g, err = policyGenerator.Add(newPolicy)
-		if err != nil {
-			return partialSQLGraph{}, fmt.Errorf("generating create of policy %s: %w", newPolicy.EscapedName, err)
-		}
-		restoreStmts = append(restoreStmts, g.statements()...)
-		for _, f := range newPolicy.DependsOnFunctions {
-			deps = append(deps, mustRun(restoreId).after(buildFunctionVertexId(f, diffTypeAddAlter)))
-		}
-		for _, rel := range newPolicy.DependsOnRelations {
-			if rel.GetName() == tableName.GetName() {
-				continue
-			}
-			deps = append(deps, mustRun(restoreId).after(buildRelationVertexId(rel, diffTypeAddAlter)))
 		}
 	}
 
