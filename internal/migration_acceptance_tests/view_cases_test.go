@@ -986,6 +986,29 @@ var viewAcceptanceTestCases = []acceptanceTestCase{
 		// created again after it with their grants, comments and options.
 		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAcquiresAccessExclusiveLock, diff.MigrationHazardTypeImpactsDatabasePerformance},
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left (a NOT IN list as such a chain of ANDs); the grammar flattens
+		// it when the definition is parsed, so a view created from printed text that does not keep the
+		// nesting would hold a different query.
+		name: "Create a view that compares values with lists of columns and compares rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+            CREATE VIEW comparisons AS
+                SELECT a IN (b, c, d) AS a_in_bcd,
+                       a NOT IN (d, e, f) AS a_not_in_def,
+                       (a, b, c) IS DISTINCT FROM (d, e, f) AS abc_differs
+                FROM foobar
+                WHERE a IS NULL OR (a, b, c) IS DISTINCT FROM (d, e, f);
+			`,
+		},
+	},
 }
 
 func TestViewTestCases(t *testing.T) {
