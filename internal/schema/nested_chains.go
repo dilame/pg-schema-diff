@@ -6,12 +6,9 @@ import (
 )
 
 // keepNestedChains rewrites text PostgreSQL's deparser printed without pretty-printing, an expression
-// or a whole statement, so that it parses back into the tree it was printed from. Every object the
-// schema re-creates from such text is read through it: a trigger's statement (pg_get_triggerdef), a
-// table's and a domain's check constraint (pg_get_constraintdef, pg_get_expr), an index's statement
-// with its expressions and predicate (pg_get_indexdef), a policy's USING and WITH CHECK, a column's
-// default and generation expression, a domain's default (pg_get_expr), and a function's or a
-// procedure's statement with its parameter defaults and SQL-standard body (pg_get_functiondef).
+// or a whole statement, so that it parses back into the tree it was printed from. Every text a plan
+// re-creates an object from is read through it; the README («Expressions that parse back into the
+// object they were read from») lists the kinds.
 //
 // PostgreSQL stores several expressions as a chain of binary ORs or ANDs nested to the left,
 // ((x OR y) OR z): a row comparison `ROW(…) IS DISTINCT FROM ROW(…)`, and an IN, NOT IN or row IN

@@ -942,7 +942,8 @@ type View struct {
 	SchemaQualifiedName
 	// Owner is the role that owns the view.
 	Owner string
-	// ViewDefinition is the select query that defines the view. It is derived from pg_get_viewdef.
+	// ViewDefinition is the select query that defines the view, as pg_get_viewdef prints it without
+	// pretty-printing, with every nested OR and AND kept nested (keepNestedChains).
 	ViewDefinition string
 	// ViewDefinitionCanonical is ViewDefinition rewritten to the fixed point of
 	// pg_get_viewdef: the definition PostgreSQL returns when the view is created
@@ -985,7 +986,7 @@ type MaterializedView struct {
 	SchemaQualifiedName
 	// Owner is the role that owns the materialized view.
 	Owner string
-	// ViewDefinition is the select query that defines the materialized view. It is derived from pg_get_viewdef.
+	// ViewDefinition is the select query that defines the materialized view. See View.ViewDefinition.
 	ViewDefinition string
 	// ViewDefinitionCanonical is ViewDefinition rewritten to the fixed point of
 	// pg_get_viewdef. See View.ViewDefinitionCanonical.
@@ -2659,7 +2660,7 @@ func (s *schemaFetcher) fetchViews(ctx context.Context) ([]View, error) {
 		views = append(views, View{
 			SchemaQualifiedName: schemaQualifiedName,
 			Owner:               v.Owner,
-			ViewDefinition:      v.ViewDefinition,
+			ViewDefinition:      keepNestedChains(v.ViewDefinition),
 			Options:             options,
 			Columns:             buildViewColumns(v.ColumnNames, v.ColumnTypes, v.ColumnDescriptions),
 
@@ -2735,7 +2736,7 @@ func (s *schemaFetcher) fetchMaterializedViews(ctx context.Context) ([]Materiali
 		materializedViews = append(materializedViews, MaterializedView{
 			SchemaQualifiedName: schemaQualifiedName,
 			Owner:               mv.Owner,
-			ViewDefinition:      mv.ViewDefinition,
+			ViewDefinition:      keepNestedChains(mv.ViewDefinition),
 			IsPopulated:         mv.IsPopulated,
 			Options:             options,
 			Tablespace:          mv.TablespaceName,

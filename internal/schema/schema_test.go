@@ -281,7 +281,7 @@ var (
 			GRANT SELECT (content, author) ON schema_2.foo TO some_role_1;
 			GRANT UPDATE (content) ON schema_2.foo TO some_role_2 WITH GRANT OPTION;
 		`},
-			expectedHash:           "dd71fe342e60085a",
+			expectedHash:           "371d176c3030ff9",
 			expectedHashBeforePG15: "7e99bb41a4a43a4d",
 			expectedSchema: Schema{
 				NamedSchemas: []NamedSchema{
@@ -620,7 +620,7 @@ var (
 							SchemaName:  "schema_2",
 							EscapedName: "\"foo_view\"",
 						},
-						ViewDefinition:          " SELECT foo.id,\n    foo.author\n   FROM schema_2.foo\n     JOIN schema_1.foo_fk ON foo.id = foo_fk.id;",
+						ViewDefinition:          " SELECT foo.id,\n    foo.author\n   FROM (schema_2.foo\n     JOIN schema_1.foo_fk ON ((foo.id = foo_fk.id)));",
 						ViewDefinitionCanonical: " SELECT foo.id,\n    foo.author\n   FROM schema_2.foo\n     JOIN schema_1.foo_fk ON foo.id = foo_fk.id;",
 						Options: map[string]string{
 							"security_barrier": "true",

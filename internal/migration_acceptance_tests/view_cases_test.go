@@ -633,7 +633,7 @@ var viewAcceptanceTestCases = []acceptanceTestCase{
 		// The outer view is unchanged and reads the inner one, so the inner view's change has to be
 		// applied with CREATE OR REPLACE VIEW: a DROP would fail while the outer view depends on it.
 		expectedPlanDDL: []string{
-			"CREATE OR REPLACE VIEW \"public\".\"foobar_view\" AS\n SELECT id,\n    foo + 0 AS foo\n   FROM foobar;",
+			"CREATE OR REPLACE VIEW \"public\".\"foobar_view\" AS\n SELECT id,\n    (foo + 0) AS foo\n   FROM foobar;",
 		},
 	},
 	{

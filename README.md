@@ -91,15 +91,15 @@ feature areas on top of it:
   Every object a plan creates from printed text — a trigger's `WHEN`, a table's
   and a domain's check constraint, an index's expressions and predicate, a
   policy's `USING` and `WITH CHECK`, a column's default and generation
-  expression, a domain's default, and a function's or procedure's parameter
-  defaults and `BEGIN ATOMIC` body — prints the first operand of every `OR`
-  (`AND`) that is itself an `OR` (`AND`) with `::boolean`, which the grammar
-  does not flatten and PostgreSQL drops when it stores the expression, so the
-  created object holds exactly the target's expression and the next plan is
-  empty. Known limit: a view's and a materialized view's definition is read
-  pretty-printed (`pg_get_viewdef(…, true)`), which prints such a chain without
-  its parentheses, so a re-created view holds the flattened chain; views are
-  compared by their canonical definition, so the plan is still empty
+  expression, a domain's default, a function's or procedure's parameter
+  defaults and `BEGIN ATOMIC` body, and a view's and a materialized view's
+  query — prints the first operand of every `OR` (`AND`) that is itself an `OR`
+  (`AND`) with `::boolean`, which the grammar does not flatten and PostgreSQL
+  drops when it stores the expression, so the created object holds exactly the
+  target's expression and the next plan is empty. This is the one list of the
+  kinds read this way; a new kind read from the deparser joins it. A view's
+  query is read without pretty-printing (`pg_get_viewdef(…, false)`), because
+  the pretty form prints such a chain without its parentheses
 - Table storage parameters (`pg_class.reloptions`): a new table's `CREATE TABLE`
   carries its `WITH (...)`, a changed parameter is planned as
   `ALTER TABLE ... SET/RESET`, and plan validation compares them
