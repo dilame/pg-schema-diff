@@ -857,8 +857,8 @@ var (
 	triggerToOrReplaceRegex = regexp.MustCompile("^(CREATE )(.*)$")
 )
 
-// GetTriggerDefStatement is the output of pg_get_triggerdef, with every row comparison its WHEN condition
-// holds printed back as one (restoreRowComparisons). It is a `CREATE TRIGGER` statement that creates the
+// GetTriggerDefStatement is the output of pg_get_triggerdef, with every OR or AND nested in the first
+// argument of the same operator kept nested (keepNestedChains). It is a `CREATE TRIGGER` statement that creates the
 // trigger with exactly the condition it was read from. This statement does not contain `OR REPLACE`
 type GetTriggerDefStatement string
 
@@ -2599,7 +2599,7 @@ func (s *schemaFetcher) fetchTriggers(ctx context.Context) ([]Trigger, error) {
 			EscapedName:       EscapeIdentifier(rawTrigger.TriggerName),
 			OwningTable:       buildNameFromUnescaped(rawTrigger.OwningTableName, rawTrigger.OwningTableSchemaName),
 			Function:          BuildProcName(rawTrigger.FuncName, rawTrigger.FuncIdentityArguments, rawTrigger.FuncSchemaName),
-			GetTriggerDefStmt: GetTriggerDefStatement(restoreRowComparisons(rawTrigger.TriggerDef)),
+			GetTriggerDefStmt: GetTriggerDefStatement(keepNestedChains(rawTrigger.TriggerDef)),
 			IsConstraint:      rawTrigger.IsConstraint,
 			Description:       rawTrigger.Description,
 			Enabled:           rawTrigger.Enabled,

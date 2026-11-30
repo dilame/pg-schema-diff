@@ -1068,7 +1068,7 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 		},
 		expectedPlanDDL: []string{
 			"DROP TRIGGER \"foobar_track\" ON \"public\".\"foobar\"",
-			"CREATE CONSTRAINT TRIGGER foobar_track AFTER UPDATE OF a, b, c ON public.foobar DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((ROW(old.a, old.b, old.c) IS DISTINCT FROM ROW(new.a, new.b, new.c))) EXECUTE FUNCTION track()",
+			"CREATE CONSTRAINT TRIGGER foobar_track AFTER UPDATE OF a, b, c ON public.foobar DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((((old.a IS DISTINCT FROM new.a) OR (old.b IS DISTINCT FROM new.b))::boolean OR (old.c IS DISTINCT FROM new.c))) EXECUTE FUNCTION track()",
 		},
 	},
 	{
@@ -1096,7 +1096,7 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
-			"CREATE OR REPLACE TRIGGER foobar_track AFTER UPDATE ON public.foobar FOR EACH ROW WHEN ((ROW(old.a, old.b, old.c) IS DISTINCT FROM ROW(new.a, new.b, new.c))) EXECUTE FUNCTION track()",
+			"CREATE OR REPLACE TRIGGER foobar_track AFTER UPDATE ON public.foobar FOR EACH ROW WHEN ((((old.a IS DISTINCT FROM new.a) OR (old.b IS DISTINCT FROM new.b))::boolean OR (old.c IS DISTINCT FROM new.c))) EXECUTE FUNCTION track()",
 		},
 	},
 	{
