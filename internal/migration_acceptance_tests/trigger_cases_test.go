@@ -1007,6 +1007,98 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 		`},
 		expectedPlanDDL: []string{"ALTER TABLE \"public\".\"foobar\" DISABLE TRIGGER \"foobar_track\""},
 	},
+	{
+		// PostgreSQL stores a row IS DISTINCT FROM as a chain of binary ORs nested to the left, and
+		// pg_get_triggerdef prints that chain with every parenthesis; the grammar flattens it back into
+		// one OR, so a trigger created from the printed text would hold a different condition.
+		name: "Create triggers whose WHEN conditions compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT, "we(ird" TEXT, d INT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT, "we(ird" TEXT, d INT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER rows_differ AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((OLD.a, OLD.b, OLD.c, OLD."we(ird") IS DISTINCT FROM (NEW.a, NEW.b, NEW.c, NEW."we(ird"))
+                EXECUTE FUNCTION track();
+            CREATE TRIGGER rows_same_or_d AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((OLD.a, OLD.b) IS NOT DISTINCT FROM (NEW.a, NEW.b) OR OLD.d > 1)
+                EXECUTE FUNCTION track();
+            CREATE TRIGGER rows_differ_among_others AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((OLD.a, OLD.c) IS DISTINCT FROM (NEW.a, ') OR (x IS DISTINCT FROM y')
+                      OR OLD.d > 1
+                      OR (OLD.b, upper(OLD.c), OLD.d) IS DISTINCT FROM (NEW.b, upper(NEW.c), NEW.d))
+                EXECUTE FUNCTION track();
+			`,
+		},
+	},
+	{
+		name: "Re-create a constraint trigger whose WHEN condition compares rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE CONSTRAINT TRIGGER foobar_track AFTER UPDATE OF a, b ON foobar
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                WHEN ((OLD.a, OLD.b) IS DISTINCT FROM (NEW.a, NEW.b))
+                EXECUTE FUNCTION track();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE CONSTRAINT TRIGGER foobar_track AFTER UPDATE OF a, b, c ON foobar
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                WHEN ((OLD.a, OLD.b, OLD.c) IS DISTINCT FROM (NEW.a, NEW.b, NEW.c))
+                EXECUTE FUNCTION track();
+			`,
+		},
+		expectedPlanDDL: []string{
+			"DROP TRIGGER \"foobar_track\" ON \"public\".\"foobar\"",
+			"CREATE CONSTRAINT TRIGGER foobar_track AFTER UPDATE OF a, b, c ON public.foobar DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((ROW(old.a, old.b, old.c) IS DISTINCT FROM ROW(new.a, new.b, new.c))) EXECUTE FUNCTION track()",
+		},
+	},
+	{
+		name: "Replace a trigger whose WHEN condition compares rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((OLD.a, OLD.b) IS DISTINCT FROM (NEW.a, NEW.b))
+                EXECUTE FUNCTION track();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((OLD.a, OLD.b, OLD.c) IS DISTINCT FROM (NEW.a, NEW.b, NEW.c))
+                EXECUTE FUNCTION track();
+			`,
+		},
+		expectedPlanDDL: []string{
+			"CREATE OR REPLACE TRIGGER foobar_track AFTER UPDATE ON public.foobar FOR EACH ROW WHEN ((ROW(old.a, old.b, old.c) IS DISTINCT FROM ROW(new.a, new.b, new.c))) EXECUTE FUNCTION track()",
+		},
+	},
 }
 
 func TestTriggerTestCases(t *testing.T) {
