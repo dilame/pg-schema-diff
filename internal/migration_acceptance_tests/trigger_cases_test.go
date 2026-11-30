@@ -1099,6 +1099,36 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 			"CREATE OR REPLACE TRIGGER foobar_track AFTER UPDATE ON public.foobar FOR EACH ROW WHEN ((ROW(old.a, old.b, old.c) IS DISTINCT FROM ROW(new.a, new.b, new.c))) EXECUTE FUNCTION track()",
 		},
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns as a chain of binary ORs nested to the
+		// left, and a NOT IN list as such a chain of ANDs; a row IN list nests the same way.
+		name: "Create triggers whose WHEN conditions compare values with lists of columns",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER in_old AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (NEW.a IN (OLD.b, OLD.c, OLD.d))
+                EXECUTE FUNCTION track();
+            CREATE TRIGGER not_in_old AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (NEW.a NOT IN (OLD.b, OLD.c, OLD.d))
+                EXECUTE FUNCTION track();
+            CREATE TRIGGER row_in_old AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN ((NEW.a, NEW.b) IN ((OLD.a, OLD.b), (OLD.c, OLD.d), (OLD.b, OLD.a)))
+                EXECUTE FUNCTION track();
+			`,
+		},
+	},
 }
 
 func TestTriggerTestCases(t *testing.T) {
