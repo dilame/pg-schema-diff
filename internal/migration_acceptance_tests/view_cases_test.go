@@ -633,7 +633,7 @@ var viewAcceptanceTestCases = []acceptanceTestCase{
 		// The outer view is unchanged and reads the inner one, so the inner view's change has to be
 		// applied with CREATE OR REPLACE VIEW: a DROP would fail while the outer view depends on it.
 		expectedPlanDDL: []string{
-			"CREATE OR REPLACE VIEW \"public\".\"foobar_view\" AS\n SELECT id,\n    foo + 0 AS foo\n   FROM foobar;",
+			"CREATE OR REPLACE VIEW \"public\".\"foobar_view\" AS\n SELECT id,\n    (foo + 0) AS foo\n   FROM foobar;",
 		},
 	},
 	{
@@ -985,6 +985,29 @@ var viewAcceptanceTestCases = []acceptanceTestCase{
 		// materialized view over it, and the view over those, are dropped before the ALTER and
 		// created again after it with their grants, comments and options.
 		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAcquiresAccessExclusiveLock, diff.MigrationHazardTypeImpactsDatabasePerformance},
+	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left (a NOT IN list as such a chain of ANDs); the grammar flattens
+		// it when the definition is parsed, so a view created from printed text that does not keep the
+		// nesting would hold a different query.
+		name: "Create a view that compares values with lists of columns and compares rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+            CREATE VIEW comparisons AS
+                SELECT a IN (b, c, d) AS a_in_bcd,
+                       a NOT IN (d, e, f) AS a_not_in_def,
+                       (a, b, c) IS DISTINCT FROM (d, e, f) AS abc_differs
+                FROM foobar
+                WHERE a IS NULL OR (a, b, c) IS DISTINCT FROM (d, e, f);
+			`,
+		},
 	},
 }
 

@@ -849,6 +849,28 @@ var indexAcceptanceTestCases = []acceptanceTestCase{
 		expectedPlanErrorIs:       diff.ErrNotImplemented,
 		expectedPlanErrorContains: "index \"foobar_bucket_idx\"",
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left, and pg_get_indexdef prints that chain with every
+		// parenthesis; the grammar flattens it back into one OR, so an index created from the printed
+		// text would hold a different expression or predicate.
+		name: "Add indexes whose expressions and predicates compare values with lists of columns and compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+            CREATE INDEX a_in_bcd ON foobar ((a IN (b, c, d))) WHERE (a, b, c) IS DISTINCT FROM (d, e, f);
+            CREATE INDEX abc_differs ON foobar (((a, b, c) IS DISTINCT FROM (d, e, f))) WHERE a IN (b, c, d);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexBuild,
+		},
+	},
 }
 
 func TestIndexTestCases(t *testing.T) {

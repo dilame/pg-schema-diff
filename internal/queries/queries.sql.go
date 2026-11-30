@@ -1587,7 +1587,9 @@ SELECT
     c.relispopulated AS is_populated,
     -- The materialized view's rewrite rule: pg_depend records the functions the
     -- definition calls against it.
-    PG_GET_VIEWDEF(c.oid, true) AS view_definition
+    -- Not pretty-printed: the pretty form drops the parentheses of a nested OR
+    -- (AND) chain, which keepNestedChains needs to keep it nested.
+    PG_GET_VIEWDEF(c.oid, false) AS view_definition
 FROM pg_catalog.pg_class AS c
 INNER JOIN pg_catalog.pg_namespace AS n ON c.relnamespace = n.oid
 INNER JOIN pg_catalog.pg_roles AS owner_role ON c.relowner = owner_role.oid
@@ -2625,7 +2627,9 @@ SELECT
     view_rule.oid AS rule_oid,
     -- The view's rewrite rule: pg_depend records the functions the definition
     -- calls against it.
-    PG_GET_VIEWDEF(c.oid, true) AS view_definition
+    -- Not pretty-printed: the pretty form drops the parentheses of a nested OR
+    -- (AND) chain, which keepNestedChains needs to keep it nested.
+    PG_GET_VIEWDEF(c.oid, false) AS view_definition
 FROM pg_catalog.pg_class AS c
 INNER JOIN pg_catalog.pg_namespace AS n ON c.relnamespace = n.oid
 INNER JOIN pg_catalog.pg_roles AS owner_role ON c.relowner = owner_role.oid

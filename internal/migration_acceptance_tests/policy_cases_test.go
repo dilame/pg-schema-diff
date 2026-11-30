@@ -1116,6 +1116,29 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeAuthzUpdate,
 		},
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left, and pg_get_expr prints that chain with every parenthesis;
+		// the grammar flattens it back into one OR, so a policy created from the printed text would
+		// hold a different expression.
+		name: "Create a policy whose expressions compare values with lists of columns and compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+            CREATE POLICY foobar_policy ON foobar
+                USING (a IN (b, c, d))
+                WITH CHECK ((a, b, c) IS DISTINCT FROM (d, e, f));
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeAuthzUpdate,
+		},
+	},
 }
 
 func TestPolicyCases(t *testing.T) {

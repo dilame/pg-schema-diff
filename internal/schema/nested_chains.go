@@ -1,25 +1,30 @@
 package schema
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
-// keepNestedChains rewrites a statement pg_get_triggerdef printed so that it parses back into the
-// condition it was printed from.
+// keepNestedChains rewrites text PostgreSQL's deparser printed without pretty-printing, an expression
+// or a whole statement, so that it parses back into the tree it was printed from. Every text a plan
+// re-creates an object from is read through it; the README («Expressions that parse back into the
+// object they were read from») lists the kinds.
 //
-// PostgreSQL stores several conditions as a chain of binary ORs or ANDs nested to the left,
+// PostgreSQL stores several expressions as a chain of binary ORs or ANDs nested to the left,
 // ((x OR y) OR z): a row comparison `ROW(…) IS DISTINCT FROM ROW(…)`, and an IN, NOT IN or row IN
-// list whose items read columns. pg_get_triggerdef prints that chain with every parenthesis, and
-// the grammar flattens an OR whose first argument is an OR (an AND whose first argument is an AND)
-// into one, whatever the parentheses, so the printed text creates a trigger whose condition prints
-// differently: the same meaning, another definition. The grammar flattens only an argument that is
-// itself an OR (AND) as written; a cast is not one, and a cast to boolean of a boolean is dropped
-// when the condition is analyzed. So every first operand of an OR (AND) that is itself an OR (AND)
-// is printed with `::boolean`, ((x OR y)::boolean OR z), which PostgreSQL stores as exactly the
-// nested chain. Any other text is returned unchanged.
+// list whose items read columns. The deparser prints that chain with every parenthesis, and the
+// grammar flattens an OR whose first argument is an OR (an AND whose first argument is an AND) into
+// one, whatever the parentheses, so the printed text creates an object whose expression prints
+// differently: the same meaning, another definition, and a plan that never becomes empty. The
+// grammar flattens only an argument that is itself an OR (AND) as written; a cast is not one, and a
+// cast to boolean of a boolean is dropped when the expression is analyzed. So every first operand of
+// an OR (AND) that is itself an OR (AND) is printed with `::boolean`, ((x OR y)::boolean OR z), which
+// PostgreSQL stores as exactly the nested chain. Any other text is returned unchanged.
 //
-// The statement is read only as far as the deparser writes it: parentheses group, string literals
-// and quoted identifiers are opaque, every argument of an OR or AND the deparser prints in
-// parentheses of its own is a group, and the keywords are upper case while an unquoted identifier
-// is lower case.
+// The text is read only as far as the deparser writes it: parentheses group, string literals,
+// quoted identifiers and dollar-quoted strings (a routine's body given as a string) are opaque, every
+// argument of an OR or AND the deparser prints in parentheses of its own is a group, and the keywords
+// are upper case while an unquoted identifier is lower case.
 func keepNestedChains(stmt string) string {
 	root, ok := parseDeparsedGroups(stmt)
 	if !ok {
@@ -54,6 +59,22 @@ func parseDeparsedGroups(stmt string) (*deparsedGroup, bool) {
 	}
 	for i := 0; i < len(stmt); i++ {
 		switch c := stmt[i]; c {
+		case '$':
+			tag := dollarQuoteTagRegex.FindString(stmt[i:])
+			if tag == "" || (i > 0 && isIdentifierByte(stmt[i-1])) {
+				// A parameter reference ($1) or a dollar sign inside an identifier.
+				text.WriteByte(c)
+				continue
+			}
+			flushText()
+			closing := strings.Index(stmt[i+len(tag):], tag)
+			if closing < 0 {
+				return nil, false
+			}
+			end := i + len(tag) + closing + len(tag)
+			top := stack[len(stack)-1]
+			top.parts = append(top.parts, deparsedPart{text: stmt[i:end], quoted: true})
+			i = end - 1
 		case '\'', '"':
 			flushText()
 			end := i + 1
@@ -94,6 +115,16 @@ func parseDeparsedGroups(stmt string) (*deparsedGroup, bool) {
 	}
 	flushText()
 	return root, true
+}
+
+// dollarQuoteTagRegex matches the opening tag of a dollar-quoted string: $$ or $tag$, where a tag
+// follows the rules of an unquoted identifier without the dollar sign.
+var dollarQuoteTagRegex = regexp.MustCompile(`^\$(?:[A-Za-z_[:^ascii:]][A-Za-z0-9_[:^ascii:]]*)?\$`)
+
+// isIdentifierByte reports whether b can continue an unquoted identifier, in which a dollar sign
+// does not open a string.
+func isIdentifierByte(b byte) bool {
+	return b == '_' || b == '$' || b >= 0x80 || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // chainSeparators are the operators whose chains the grammar flattens.

@@ -213,6 +213,34 @@ var procedureAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeHasUntrackableDependencies,
 		},
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left, and pg_get_functiondef prints that chain in a SQL-standard
+		// body with every parenthesis; the grammar flattens it back into one OR, so a procedure created
+		// from the printed text would hold a different body.
+		name: "Create a procedure whose body compares values with lists of columns and compares rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+
+            CREATE PROCEDURE clear_matches()
+                LANGUAGE SQL
+            BEGIN ATOMIC
+                DELETE FROM foobar
+                WHERE foobar.a IN (foobar.b, foobar.c, foobar.d)
+                   OR (foobar.a, foobar.b, foobar.c) IS DISTINCT FROM (foobar.d, foobar.e, foobar.f);
+            END;
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
 }
 
 func TestProcedureTestCases(t *testing.T) {

@@ -1450,6 +1450,32 @@ var columnAcceptanceTestCases = []acceptanceTestCase{
 		// The function is dropped and created again, so the default that calls it is dropped first
 		// and set again afterwards.
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left, and pg_get_expr prints that chain with every parenthesis;
+		// the grammar flattens it back into one OR, so a column added from the printed text would hold
+		// a different default or generation expression. A default cannot read columns, so its IN list
+		// becomes an array comparison; its row comparison reads values instead.
+		name: "Add columns whose defaults and generation expressions compare values with lists of columns and compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(
+                a INT, b INT, c INT, d INT, e INT, f INT,
+                values_differ BOOLEAN DEFAULT ((1, 2, 3) IS DISTINCT FROM (4, 5, 6)),
+                a_in_bcd BOOLEAN GENERATED ALWAYS AS (a IN (b, c, d)) STORED,
+                abc_differs BOOLEAN GENERATED ALWAYS AS ((a, b, c) IS DISTINCT FROM (d, e, f)) STORED
+            );
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
+		},
+	},
 }
 
 func TestColumnTestCases(t *testing.T) {

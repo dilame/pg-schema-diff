@@ -48,6 +48,26 @@ func TestKeepNestedChains(t *testing.T) {
 			want: "CREATE TRIGGER t AFTER UPDATE ON public.t FOR EACH ROW WHEN (((old.a IS DISTINCT FROM new.a) OR (old.b IS DISTINCT FROM new.b) OR (old.c IS DISTINCT FROM new.c))) EXECUTE FUNCTION f()",
 		},
 		{
+			name: "a bare expression",
+			in:   "(((a = b) OR (a = c)) OR (a = d))",
+			want: "(((a = b) OR (a = c))::boolean OR (a = d))",
+		},
+		{
+			name: "a routine body given as a dollar-quoted string is opaque",
+			in:   "CREATE OR REPLACE FUNCTION public.f(p boolean DEFAULT (((1 IS DISTINCT FROM 4) OR (2 IS DISTINCT FROM 5)) OR (3 IS DISTINCT FROM 6)))\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$ BEGIN IF ((p OR p) OR p) THEN RETURN '$x$'; END IF; RETURN (p; END $function$\n",
+			want: "CREATE OR REPLACE FUNCTION public.f(p boolean DEFAULT (((1 IS DISTINCT FROM 4) OR (2 IS DISTINCT FROM 5))::boolean OR (3 IS DISTINCT FROM 6)))\n RETURNS boolean\n LANGUAGE plpgsql\nAS $function$ BEGIN IF ((p OR p) OR p) THEN RETURN '$x$'; END IF; RETURN (p; END $function$\n",
+		},
+		{
+			name: "parameter references and dollar signs in identifiers open no string",
+			in:   "CREATE OR REPLACE FUNCTION public.f(integer, integer)\n RETURNS boolean\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT ((((a$b.x = $1) OR (a$b.x = $2)) OR (a$b.x = $1)))\n    FROM a$b;\nEND\n",
+			want: "CREATE OR REPLACE FUNCTION public.f(integer, integer)\n RETURNS boolean\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT ((((a$b.x = $1) OR (a$b.x = $2))::boolean OR (a$b.x = $1)))\n    FROM a$b;\nEND\n",
+		},
+		{
+			name: "an unterminated dollar-quoted string is left alone",
+			in:   "CREATE FUNCTION f() AS $body$ (((a OR b)) OR c)",
+			want: "CREATE FUNCTION f() AS $body$ (((a OR b)) OR c)",
+		},
+		{
 			name: "unbalanced text is left alone",
 			in:   "CREATE TRIGGER t WHEN ((old.a",
 			want: "CREATE TRIGGER t WHEN ((old.a",

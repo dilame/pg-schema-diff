@@ -572,6 +572,28 @@ var domainAcceptanceTestCases = []acceptanceTestCase{
 			"CREATE TYPE \"public\".\"outbound_call\" AS (\n\t\"purpose_code\" purpose_code COLLATE \"pg_catalog\".\"default\",\n\t\"attempt_no\" smallint\n)",
 		},
 	},
+	{
+		// PostgreSQL stores a row IS DISTINCT FROM as a chain of binary ORs nested to the left, and
+		// pg_get_constraintdef and pg_get_expr print that chain with every parenthesis; the grammar
+		// flattens it back into one OR, so a domain created from the printed text would hold a
+		// different constraint or default. A domain has no columns, so an IN list over VALUE becomes an
+		// array comparison and only the row comparison nests.
+		name: "Create domains whose constraints and defaults compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foo();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE DOMAIN shifted AS INT
+                CONSTRAINT shifted_check CHECK ((VALUE, VALUE + 1, VALUE + 2) IS DISTINCT FROM (1, 2, 3));
+            CREATE DOMAIN flag AS BOOLEAN
+                DEFAULT ((1, 2, 3) IS DISTINCT FROM (4, 5, 6));
+            CREATE TABLE foo();
+			`,
+		},
+	},
 }
 
 func TestDomainTestCases(t *testing.T) {

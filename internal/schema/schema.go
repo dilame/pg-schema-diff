@@ -395,10 +395,10 @@ type CompositeType struct {
 // DomainConstraint is a CHECK constraint attached to a domain.
 type DomainConstraint struct {
 	Name string
-	// Def is the constraint definition taken verbatim from `pg_get_constraintdef`, e.g.
-	// `CHECK ((VALUE > (0)::numeric))` or `CHECK (some_schema.is_valid(VALUE)) NOT VALID`.
-	// It is kept verbatim so that expressions calling user-defined functions round-trip
-	// exactly as Postgres deparses them.
+	// Def is the constraint definition as `pg_get_constraintdef` prints it, e.g.
+	// `CHECK ((VALUE > (0)::numeric))` or `CHECK (some_schema.is_valid(VALUE)) NOT VALID`,
+	// with every nested OR and AND kept nested (keepNestedChains), so that it creates
+	// exactly the constraint it was read from.
 	Def string
 }
 
@@ -645,7 +645,8 @@ type (
 
 		Constraint *IndexConstraint
 
-		// GetIndexDefStmt is the output of pg_getindexdef
+		// GetIndexDefStmt is the output of pg_get_indexdef, with every nested OR and AND kept
+		// nested (keepNestedChains)
 		GetIndexDefStmt GetIndexDefStatement
 
 		ParentIdx *SchemaQualifiedName
@@ -789,8 +790,8 @@ type Function struct {
 	// Owner is the role that owns the function.
 	Owner string
 	// FunctionDef is the statement required to completely (re)create
-	// the function, as returned by `pg_get_functiondef`. It is a CREATE OR REPLACE
-	// statement
+	// the function, as returned by `pg_get_functiondef` with every nested OR and AND
+	// kept nested (keepNestedChains). It is a CREATE OR REPLACE statement
 	FunctionDef string
 	// FunctionDefCanonical is FunctionDef rewritten to the fixed point of
 	// pg_get_functiondef: the statement PostgreSQL returns when the statement is
@@ -838,8 +839,8 @@ type Procedure struct {
 	// Owner is the role that owns the procedure.
 	Owner string
 	// Def is the statement required to completely (re)create
-	// the procedure, as returned by `pg_get_functiondef`. It is a CREATE OR REPLACE
-	// statement.
+	// the procedure, as returned by `pg_get_functiondef` with every nested OR and AND
+	// kept nested (keepNestedChains). It is a CREATE OR REPLACE statement.
 	Def string
 	// DependsOnCompositeTypes — see Function.DependsOnCompositeTypes.
 	DependsOnCompositeTypes []SchemaQualifiedName
@@ -941,7 +942,8 @@ type View struct {
 	SchemaQualifiedName
 	// Owner is the role that owns the view.
 	Owner string
-	// ViewDefinition is the select query that defines the view. It is derived from pg_get_viewdef.
+	// ViewDefinition is the select query that defines the view, as pg_get_viewdef prints it without
+	// pretty-printing, with every nested OR and AND kept nested (keepNestedChains).
 	ViewDefinition string
 	// ViewDefinitionCanonical is ViewDefinition rewritten to the fixed point of
 	// pg_get_viewdef: the definition PostgreSQL returns when the view is created
@@ -984,7 +986,7 @@ type MaterializedView struct {
 	SchemaQualifiedName
 	// Owner is the role that owns the materialized view.
 	Owner string
-	// ViewDefinition is the select query that defines the materialized view. It is derived from pg_get_viewdef.
+	// ViewDefinition is the select query that defines the materialized view. See View.ViewDefinition.
 	ViewDefinition string
 	// ViewDefinitionCanonical is ViewDefinition rewritten to the fixed point of
 	// pg_get_viewdef. See View.ViewDefinitionCanonical.
@@ -1678,7 +1680,7 @@ func (s *schemaFetcher) fetchDomains(ctx context.Context, privilegesByName map[s
 		for _, rawConstraint := range rawConstraints {
 			constraints = append(constraints, DomainConstraint{
 				Name: rawConstraint.ConstraintName,
-				Def:  rawConstraint.ConstraintDef,
+				Def:  keepNestedChains(rawConstraint.ConstraintDef),
 			})
 			constraintDeps, err := s.fetchDependsOnFunctions(ctx, "pg_constraint", rawConstraint.Oid)
 			if err != nil {
@@ -1707,7 +1709,7 @@ func (s *schemaFetcher) fetchDomains(ctx context.Context, privilegesByName map[s
 			},
 			BaseType:           rawDomain.BaseType,
 			IsNotNull:          rawDomain.IsNotNull,
-			Default:            rawDomain.DefaultValue,
+			Default:            keepNestedChains(rawDomain.DefaultValue),
 			Collation:          collation,
 			Constraints:        constraints,
 			DependsOnFunctions: dedupeSchemaQualifiedNames(dependsOnFunctions),
@@ -1913,9 +1915,9 @@ func (s *schemaFetcher) buildTable(
 			//   ''::text
 			//   CURRENT_TIMESTAMP
 			// If empty, indicates that there is no default value.
-			Default:              column.DefaultValue,
+			Default:              keepNestedChains(column.DefaultValue),
 			GeneratedColumnType:  column.GenerationType,
-			GenerationExpression: column.GenerationExpression,
+			GenerationExpression: keepNestedChains(column.GenerationExpression),
 			Size:                 int(column.ColumnSize),
 			Identity:             identity,
 			Description:          column.Description,
@@ -2029,7 +2031,7 @@ func (s *schemaFetcher) buildCheckConstraint(ctx context.Context, cc queries.Get
 	return CheckConstraint{
 		Name:               cc.ConstraintName,
 		KeyColumns:         cc.ColumnNames,
-		Expression:         cc.ConstraintExpression,
+		Expression:         keepNestedChains(cc.ConstraintExpression),
 		IsValid:            cc.IsValid,
 		IsInheritable:      !cc.IsNotInheritable,
 		DependsOnFunctions: dependsOnFunctions,
@@ -2097,7 +2099,7 @@ func (s *schemaFetcher) buildIndex(rawIndex queries.GetIndexesRow) (Index, error
 		OwningRelKind:   RelKind(rawIndex.OwningTableRelkind),
 		Name:            rawIndex.IndexName,
 		Columns:         rawIndex.ColumnNames,
-		GetIndexDefStmt: GetIndexDefStatement(rawIndex.DefStmt),
+		GetIndexDefStmt: GetIndexDefStatement(keepNestedChains(rawIndex.DefStmt)),
 		IsInvalid:       !rawIndex.IndexIsValid,
 		IsUnique:        rawIndex.IndexIsUnique,
 
@@ -2273,7 +2275,7 @@ func (s *schemaFetcher) buildFunction(ctx context.Context, rawFunction queries.G
 	return Function{
 		SchemaQualifiedName:      BuildProcName(rawFunction.FuncName, rawFunction.FuncIdentityArguments, rawFunction.FuncSchemaName),
 		Owner:                    rawFunction.Owner,
-		FunctionDef:              rawFunction.FuncDef,
+		FunctionDef:              keepNestedChains(rawFunction.FuncDef),
 		Language:                 rawFunction.FuncLang,
 		ResultType:               rawFunction.FuncResult,
 		DependsOnFunctions:       dependsOnFunctions,
@@ -2370,7 +2372,7 @@ func (s *schemaFetcher) fetchProcedures(ctx context.Context) ([]Procedure, error
 		p := Procedure{
 			SchemaQualifiedName:     BuildProcName(rawProcedure.FuncName, rawProcedure.FuncIdentityArguments, rawProcedure.FuncSchemaName),
 			Owner:                   rawProcedure.Owner,
-			Def:                     rawProcedure.FuncDef,
+			Def:                     keepNestedChains(rawProcedure.FuncDef),
 			Description:             rawProcedure.Description,
 			DependsOnCompositeTypes: dependsOnTypes,
 			DependsOnDomains:        dependsOnDomains,
@@ -2483,8 +2485,8 @@ func (s *schemaFetcher) fetchPolicies(ctx context.Context) ([]policyAndTable, er
 				IsPermissive:       rp.IsPermissive,
 				AppliesTo:          rp.AppliesTo,
 				Cmd:                PolicyCmd(rp.Cmd),
-				CheckExpression:    rp.CheckExpression,
-				UsingExpression:    rp.UsingExpression,
+				CheckExpression:    keepNestedChains(rp.CheckExpression),
+				UsingExpression:    keepNestedChains(rp.UsingExpression),
 				Columns:            rp.ColumnNames,
 				Description:        rp.Description,
 				DependsOnFunctions: dependsOnFunctions,
@@ -2658,7 +2660,7 @@ func (s *schemaFetcher) fetchViews(ctx context.Context) ([]View, error) {
 		views = append(views, View{
 			SchemaQualifiedName: schemaQualifiedName,
 			Owner:               v.Owner,
-			ViewDefinition:      v.ViewDefinition,
+			ViewDefinition:      keepNestedChains(v.ViewDefinition),
 			Options:             options,
 			Columns:             buildViewColumns(v.ColumnNames, v.ColumnTypes, v.ColumnDescriptions),
 
@@ -2734,7 +2736,7 @@ func (s *schemaFetcher) fetchMaterializedViews(ctx context.Context) ([]Materiali
 		materializedViews = append(materializedViews, MaterializedView{
 			SchemaQualifiedName: schemaQualifiedName,
 			Owner:               mv.Owner,
-			ViewDefinition:      mv.ViewDefinition,
+			ViewDefinition:      keepNestedChains(mv.ViewDefinition),
 			IsPopulated:         mv.IsPopulated,
 			Options:             options,
 			Tablespace:          mv.TablespaceName,
