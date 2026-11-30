@@ -57,13 +57,23 @@ feature areas on top of it:
   (`--disable-plan-validation`), a wrong body is checked nowhere. A `BEGIN ATOMIC` body is checked
   at `CREATE` whatever the setting and is ordered after what it reads
 - Schema-qualified object support, table persistence drift, ordering fixes
-  (policies in their own vertex, routines after signature relations, a
-  policy's drop or change before the drop of a relation its old expression
-  reads and its new one does not, columns added to an existing table in the
-  target's physical order, except that a generated column is added after the
-  columns it reads). Known limit: a changed policy that still reads a relation
-  the plan drops and re-creates is not ordered against that relation, so such
-  a plan fails validation at the relation's `DROP`
+  (routines after signature relations, a policy's drop or change before the
+  drop of a relation its old expression reads and its new one does not,
+  columns added to an existing table in the target's physical order, except
+  that a generated column is added after the columns it reads). Known limit: a
+  changed policy that still reads a relation the plan drops and re-creates is
+  not ordered against that relation, so such a plan fails validation at the
+  relation's `DROP`
+- Policies ordered by what they name, and nothing ordered by a policy. The
+  `CREATE POLICY` and `ALTER POLICY` statements of a table, new or existing,
+  run after the table's own statements and after every function and relation
+  their expressions name, and no other statement waits for them: a table's
+  indexes, constraints and triggers, and a routine whose `BEGIN ATOMIC` body
+  reads the table, are ordered by the table, not by its policies. On an
+  existing table, enabling and forcing RLS run after its policies are created.
+  A policy's `DROP` stays with the table's statements, before the drop of any
+  column it reads, so a policy whose old expression reads a column the table
+  drops is dropped there and created again afterwards rather than altered
 - Table storage parameters (`pg_class.reloptions`): a new table's `CREATE TABLE`
   carries its `WITH (...)`, a changed parameter is planned as
   `ALTER TABLE ... SET/RESET`, and plan validation compares them

@@ -783,8 +783,8 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
                     ));
 			`,
 		},
-		// PostgreSQL resolves the relation the USING expression reads at CREATE POLICY time, and the
-		// policy is emitted with its table, so the table must come after that relation.
+		// PostgreSQL resolves the relation the USING expression reads at CREATE POLICY time, so the
+		// policy must come after that relation.
 		expectedHazardTypes: []diff.MigrationHazardType{
 			diff.MigrationHazardTypeAuthzUpdate,
 		},
@@ -809,6 +809,114 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
 		// The real order is table → function → policy: the function's body reads the table, and the
 		// policy calls the function. Keeping the policy inside the table's vertex would make it
 		// table → function and function → table, a cycle that fails plan generation.
+	},
+	{
+		name: "Alter a policy calling a function whose SQL-standard body reads the policy's own table",
+		oldSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT PRIMARY KEY, parent_id INT REFERENCES foobar(id));
+                CREATE INDEX foobar_parent_id_idx ON foobar(parent_id);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE id > 0;
+                END;
+                CREATE POLICY foobar_policy ON foobar
+                    AS PERMISSIVE
+                    FOR SELECT
+                    TO PUBLIC
+                    USING (id IN (SELECT visible_ids()));
+		`},
+		newSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT PRIMARY KEY, parent_id INT REFERENCES foobar(id));
+                CREATE INDEX foobar_parent_id_idx ON foobar(parent_id);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE id > 0;
+                END;
+                CREATE POLICY foobar_policy ON foobar
+                    AS PERMISSIVE
+                    FOR SELECT
+                    TO PUBLIC
+                    USING (id = ANY (ARRAY(SELECT visible_ids())));
+		`},
+		// The function's body reads the table, so the function is ordered after the table; the
+		// policy calls the function, so the policy is ordered after the function. The policy's
+		// statement is therefore not the table's: ordering the table after the function the policy
+		// calls closes the cycle table → function → table.
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAuthzUpdate},
+		expectedPlanDDL: []string{
+			"ALTER POLICY \"foobar_policy\" ON \"public\".\"foobar\"\n\tUSING ((id = ANY (ARRAY( SELECT visible_ids() AS visible_ids))))",
+		},
+	},
+	{
+		name: "Alter a policy and the function it calls, whose SQL-standard body reads a column the plan adds to the policy's table",
+		oldSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE id > 0;
+                END;
+                CREATE POLICY foobar_policy ON foobar
+                    AS PERMISSIVE
+                    FOR SELECT
+                    TO PUBLIC
+                    USING (id IN (SELECT visible_ids()));
+		`},
+		newSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT, visible BOOLEAN);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE visible;
+                END;
+                CREATE POLICY foobar_policy ON foobar
+                    AS PERMISSIVE
+                    FOR SELECT
+                    TO PUBLIC
+                    USING (id = ANY (ARRAY(SELECT visible_ids())));
+		`},
+		// The only order that applies is: the column is added, then the function that reads it is
+		// replaced, then the policy that calls the function is altered.
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAuthzUpdate},
+	},
+	{
+		name: "Add a policy calling a function whose SQL-standard body reads the policy's existing table, then enable RLS",
+		oldSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE id > 0;
+                END;
+		`},
+		newSchemaDDL: []string{
+			`
+                CREATE TABLE foobar(id INT);
+                CREATE FUNCTION visible_ids() RETURNS SETOF INT
+                    LANGUAGE SQL STABLE
+                BEGIN ATOMIC
+                    SELECT id FROM foobar WHERE id > 0;
+                END;
+                ALTER TABLE foobar ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY foobar_policy ON foobar
+                    AS PERMISSIVE
+                    FOR SELECT
+                    TO PUBLIC
+                    USING (id IN (SELECT visible_ids()));
+		`},
+		// The policy is created before RLS is enabled, so no query is refused in between.
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAuthzUpdate},
+		expectedPlanDDL: []string{
+			"CREATE POLICY \"foobar_policy\" ON \"public\".\"foobar\"\n\tAS PERMISSIVE\n\tFOR SELECT\n\tTO PUBLIC\n\tUSING ((id IN ( SELECT visible_ids() AS visible_ids)))",
+			"ALTER TABLE \"public\".\"foobar\" ENABLE ROW LEVEL SECURITY",
+		},
 	},
 	{
 		name:  "re-create a policy with its roles, expressions and comment around a function whose argument type changes",
@@ -883,8 +991,8 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
 		},
 		// PostgreSQL refuses DROP TABLE foobar_grant while the policy's expression still reads it,
 		// so the ALTER POLICY has to run before the drop (and after foobar_access exists). The
-		// dropped view holds the table's own vertex back behind a deletion, so only an explicit
-		// dependency keeps it ahead of the drop of foobar_grant.
+		// dropped view holds the table, and so its policies, back behind a deletion, so only an
+		// explicit dependency keeps the ALTER POLICY ahead of the drop of foobar_grant.
 		expectedHazardTypes: []diff.MigrationHazardType{
 			diff.MigrationHazardTypeAuthzUpdate,
 			diff.MigrationHazardTypeDeletesData,

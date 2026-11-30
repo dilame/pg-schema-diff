@@ -678,7 +678,7 @@ func buildTableDiff(oldTable, newTable schema.Table, _, _ int) (diff tableDiff, 
 	if err != nil {
 		return tableDiff{}, false, fmt.Errorf("creating policy sql vertex generator: %w", err)
 	}
-	policiesDiff, err := buildPolicyDiffs(psg, oldTable.Policies, newTable.Policies)
+	policiesDiff, err := buildPolicyDiffs(psg, oldTable.Policies, newTable.Policies, buildSchemaObjByNameMap(newTable.Columns))
 	if err != nil {
 		return tableDiff{}, false, fmt.Errorf("diffing policies: %w", err)
 
@@ -838,11 +838,17 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 	}
 	partialGraph = concatPartialGraphs(partialGraph, tablePartialGraph)
 
-	newTablePoliciesPartialGraph, err := newNewTablePoliciesSQLVertexGenerator().AddAll(diff.tableDiffs.adds)
+	tablePoliciesGenerator := newTablePoliciesSQLVertexGenerator(buildDroppedRelationsByName(diff))
+	newTablePoliciesPartialGraph, err := tablePoliciesGenerator.AddAll(diff.tableDiffs.adds)
 	if err != nil {
 		return nil, fmt.Errorf("resolving new table policies: %w", err)
 	}
 	partialGraph = concatPartialGraphs(partialGraph, newTablePoliciesPartialGraph)
+	alteredTablePoliciesPartialGraph, err := tablePoliciesGenerator.AlterAll(diff.tableDiffs.alters)
+	if err != nil {
+		return nil, fmt.Errorf("resolving altered table policies: %w", err)
+	}
+	partialGraph = concatPartialGraphs(partialGraph, alteredTablePoliciesPartialGraph)
 
 	defaultPrivilegeStatements, err := diff.defaultPrivilegeDiffs.resolveToSQLGroupedByEffect(&defaultPrivilegeSQLGenerator{})
 	if err != nil {
@@ -1306,7 +1312,7 @@ func (t *tableSQLVertexGenerator) Add(table schema.Table) ([]Statement, error) {
 		stmts = append(stmts, alterReplicaIdentityStmt)
 	}
 
-	// A new table's policies are emitted by newTablePoliciesSQLVertexGenerator as a vertex separate
+	// A new table's policies are emitted by tablePoliciesSQLVertexGenerator as a vertex separate
 	// from the table's own. See the generator for why. RLS enable/force stays in this vertex, before
 	// that one, because enabling RLS first is harmless on a table that has just been created.
 
@@ -1429,14 +1435,8 @@ func (t *tableSQLVertexGenerator) Alter(diff tableDiff) ([]Statement, error) {
 		stmts = append(stmts, alterReplicaIdentityStmt)
 	}
 
-	// We want to enable RLS after we do any other operations on the table, i.e., create policies, to avoid creating an
-	// outtage while RLS is being enabled
-	if diff.new.RLSEnabled && !diff.old.RLSEnabled {
-		stmts = append(stmts, enableRLSForTable(diff.new))
-	}
-	if diff.new.RLSForced && !diff.old.RLSForced {
-		stmts = append(stmts, forceRLSForTable(diff.new))
-	}
+	// RLS is enabled and forced after the table's policies are created, by the table's policy
+	// vertex (tablePoliciesSQLVertexGenerator.AlterAll), to avoid an outage while RLS is enabled.
 
 	return stmts, nil
 }
@@ -1499,7 +1499,9 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 	if err != nil {
 		return nil, fmt.Errorf("creating policy sql vertex generator: %w", err)
 	}
-	policiesPartialGraph, err := generatePartialGraph(policyGenerator, diff.policiesDiff)
+	// Only the policy drops are the table's own statements; its policy creates and alters are
+	// emitted by tablePoliciesSQLVertexGenerator, after the table's statements.
+	policiesPartialGraph, err := generatePartialGraph(policyGenerator, listDiff[schema.Policy, policyDiff]{deletes: diff.policiesDiff.deletes})
 	if err != nil {
 		return nil, fmt.Errorf("resolving policy sql: %w", err)
 	}
@@ -1722,7 +1724,7 @@ func buildDependencyVertexId(dep schema.TableDependency, diffType diffType) sqlV
 	return buildRelationKindVertexId(dep.Kind, dep.SchemaQualifiedName, diffType)
 }
 
-func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, oldTable schema.Table) ([]dependency, error) {
+func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, _ schema.Table) ([]dependency, error) {
 	deps := []dependency{
 		mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(t.GetSQLVertexId(table, diffTypeDelete)),
 	}
@@ -1732,15 +1734,9 @@ func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, oldTable schema
 			mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(buildTableVertexId(*table.ParentTable, diffTypeAddAlter)),
 		)
 	}
-	// A new table's policies have their own vertex, which carries the dependency on the functions
-	// they call. On an existing table the policies are appended to this vertex, so they need the
-	// dependency here — but only the ones this migration adds or alters: an unchanged policy is not
-	// re-created, and its dependency would make table → function (policy) and function → table (a
-	// SQL-standard body reads the table) a cycle even though neither statement does anything.
-	if !cmp.Equal(oldTable, schema.Table{}) {
-		deps = append(deps, consumerPolicyFunctionDependencies(oldTable, table)...)
-		deps = append(deps, replacedPolicyRelationDeleteDependencies(oldTable, table, t.droppedRelationsByName)...)
-	}
+	// A table's policy creates and alters are not its statements and add no dependency here: they
+	// have their own vertex (tablePoliciesSQLVertexGenerator), so what they name does not hold back
+	// the table, nor anything ordered after it.
 	return deps, nil
 }
 
@@ -1811,63 +1807,6 @@ func (t *tableSQLVertexGenerator) GetDeleteDependencies(table schema.Table) ([]d
 	}
 	deps = append(deps, policyFunctionDeleteDependencies(table, t.droppedRelationsByName)...)
 	return deps, nil
-}
-
-// consumerPolicyFunctionDependencies orders an altered table's vertex after every function a
-// policy it adds or alters calls. PostgreSQL resolves the functions named in a policy expression at
-// CREATE / ALTER POLICY time, so the table's statement stream, which carries those policies, has to
-// run after them. A policy that is unchanged is not re-created and needs no such dependency.
-func consumerPolicyFunctionDependencies(oldTable, newTable schema.Table) []dependency {
-	oldPoliciesByName := buildSchemaObjByNameMap(oldTable.Policies)
-	var deps []dependency
-	for _, policy := range newTable.Policies {
-		if old, existed := oldPoliciesByName[policy.GetName()]; existed && cmp.Equal(old, policy) {
-			continue
-		}
-		for _, depFunction := range policy.DependsOnFunctions {
-			deps = append(deps, mustRun(buildTableVertexId(newTable.SchemaQualifiedName, diffTypeAddAlter)).after(buildFunctionVertexId(depFunction, diffTypeAddAlter)))
-		}
-		for _, depRelation := range policy.DependsOnRelations {
-			if depRelation.GetName() == newTable.GetName() {
-				// The policy's own table; the table vertex already precedes its policies.
-				continue
-			}
-			deps = append(deps, mustRun(buildTableVertexId(newTable.SchemaQualifiedName, diffTypeAddAlter)).after(buildRelationVertexId(depRelation, diffTypeAddAlter)))
-		}
-	}
-	return deps
-}
-
-// replacedPolicyRelationDeleteDependencies orders an altered table's vertex before the drop of
-// every relation the plan drops that a policy of the table drops, alters or re-creates stops
-// reading. PostgreSQL records the relations a policy expression reads as dependencies of the policy
-// and refuses to drop one while the old expression still reads it, so the table's statement
-// stream, which carries the policy's DROP / ALTER, has to run first. A relation the policy keeps
-// reading is left out: the policy still needs it afterwards. That includes a relation the plan
-// drops and re-creates, which this does not order against the policy (a known limit, stated in the
-// README).
-func replacedPolicyRelationDeleteDependencies(oldTable, newTable schema.Table, droppedRelationsByName map[string]bool) []dependency {
-	newPoliciesByName := buildSchemaObjByNameMap(newTable.Policies)
-	var deps []dependency
-	for _, oldPolicy := range oldTable.Policies {
-		newPolicy, kept := newPoliciesByName[oldPolicy.GetName()]
-		if kept && cmp.Equal(oldPolicy, newPolicy) {
-			continue
-		}
-		stillRead := make(map[string]bool)
-		if kept {
-			for _, rel := range newPolicy.DependsOnRelations {
-				stillRead[rel.GetName()] = true
-			}
-		}
-		for _, rel := range oldPolicy.DependsOnRelations {
-			if stillRead[rel.GetName()] || !droppedRelationsByName[rel.GetName()] {
-				continue
-			}
-			deps = append(deps, mustRun(buildTableVertexId(newTable.SchemaQualifiedName, diffTypeAddAlter)).before(buildRelationVertexId(rel, diffTypeDelete)))
-		}
-	}
-	return deps
 }
 
 // policyFunctionDeleteDependencies orders a table's drop before the drop of every function its
