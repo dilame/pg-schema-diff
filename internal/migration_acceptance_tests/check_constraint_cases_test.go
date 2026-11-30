@@ -576,6 +576,28 @@ var checkConstraintCases = []acceptanceTestCase{
 		expectedPlanErrorIs:       diff.ErrNotImplemented,
 		expectedPlanErrorContains: "check constraint foobar_id_positive",
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left (a NOT IN list as such a chain of ANDs), and
+		// pg_get_constraintdef prints that chain with every parenthesis; the grammar flattens it back
+		// into one OR, so a constraint added from the printed text would hold a different expression.
+		name: "Add check constraints that compare values with lists of columns and compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(
+                a INT, b INT, c INT, d INT, e INT, f INT,
+                CONSTRAINT a_in_bcd CHECK (a IN (b, c, d)),
+                CONSTRAINT a_not_in_def CHECK (a NOT IN (d, e, f)),
+                CONSTRAINT abc_differs CHECK ((a, b, c) IS DISTINCT FROM (d, e, f))
+            );
+			`,
+		},
+	},
 }
 
 func TestCheckConstraintTestCases(t *testing.T) {

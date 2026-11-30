@@ -1239,6 +1239,35 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 		expectedPlanErrorContains: `checking the body of "public"."count_missing"(): ERROR: relation "no_such_table" does not exist`,
 	},
+	{
+		// PostgreSQL stores an IN list whose items read columns, and a row IS DISTINCT FROM, as a chain
+		// of binary ORs nested to the left, and pg_get_functiondef prints that chain in a SQL-standard
+		// body and in a parameter's default with every parenthesis; the grammar flattens it back into
+		// one OR, so a function created from the printed text would hold a different body or default.
+		name: "Create functions whose bodies and parameter defaults compare values with lists of columns and compare rows",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(a INT, b INT, c INT, d INT, e INT, f INT);
+
+            CREATE FUNCTION comparisons() RETURNS TABLE(a_in_bcd BOOLEAN, abc_differs BOOLEAN)
+                LANGUAGE SQL
+            BEGIN ATOMIC
+                SELECT foobar.a IN (foobar.b, foobar.c, foobar.d),
+                       (foobar.a, foobar.b, foobar.c) IS DISTINCT FROM (foobar.d, foobar.e, foobar.f)
+                FROM foobar;
+            END;
+
+            CREATE FUNCTION flag(p BOOLEAN DEFAULT ((1, 2, 3) IS DISTINCT FROM (4, 5, 6))) RETURNS BOOLEAN
+                LANGUAGE SQL
+                AS $$ SELECT p $$;
+			`,
+		},
+	},
 }
 
 func TestFunctionTestCases(t *testing.T) {
