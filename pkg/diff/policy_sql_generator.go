@@ -118,16 +118,10 @@ type policyDiff struct {
 	oldAndNew[schema.Policy]
 }
 
-// buildPolicyDiffs diffs a table's policies. newTableColumnsByName is the table's columns in the
-// new schema.
-//
-// A policy whose old expression reads a column the table drops is re-created rather than altered:
-// its DROP is one of the table's own statements and runs before the column's, while its CREATE is
-// emitted with the table's other policy statements, after the table's statements (see
-// tablePoliciesSQLVertexGenerator). An ALTER POLICY would have to run between the table's column
-// additions and its column drops, inside the table's statements, and so would order the whole
-// table after every function and relation the new expression names.
-func buildPolicyDiffs(psg sqlVertexGenerator[schema.Policy, policyDiff], old, new []schema.Policy, newTableColumnsByName map[string]schema.Column) (listDiff[schema.Policy, policyDiff], error) {
+// buildPolicyDiffs diffs a table's policies. A policy whose change ALTER POLICY cannot express —
+// its command, or whether it is permissive — is re-created.
+func buildPolicyDiffs(table schema.SchemaQualifiedName, old, new []schema.Policy) (listDiff[schema.Policy, policyDiff], error) {
+	sql := policySQL{table: table}
 	return diffLists(old, new, func(old, new schema.Policy, _, _ int) (_ policyDiff, requiresRecreate bool, _ error) {
 		diff := policyDiff{
 			oldAndNew: oldAndNew[schema.Policy]{
@@ -135,13 +129,7 @@ func buildPolicyDiffs(psg sqlVertexGenerator[schema.Policy, policyDiff], old, ne
 			},
 		}
 
-		for _, column := range old.Columns {
-			if _, kept := newTableColumnsByName[column]; !kept {
-				return diff, true, nil
-			}
-		}
-
-		if _, err := psg.Alter(diff); err != nil {
+		if _, err := sql.alter(diff); err != nil {
 			if errors.Is(err, ErrNotImplemented) {
 				// If we can't generate the alter SQL, we'll have to recreate the policy.
 				return diff, true, nil
@@ -153,31 +141,17 @@ func buildPolicyDiffs(psg sqlVertexGenerator[schema.Policy, policyDiff], old, ne
 	})
 }
 
-type policySQLVertexGenerator struct {
-	table                  schema.Table
-	oldTable               *schema.Table
-	oldSchemaColumnsByName map[string]schema.Column
+// policySQL renders the statements that create, drop and alter the policies of one table. Where
+// those statements run is decided by the vertices that emit them: tablePoliciesSQLVertexGenerator
+// for creates and changes, dropPoliciesPartialGraph for the drops among the table's own statements,
+// and the release of a function's dependents (see functionDependentsRebind).
+type policySQL struct {
+	table schema.SchemaQualifiedName
 }
 
-func newPolicySQLVertexGenerator(oldTable *schema.Table, table schema.Table) (sqlVertexGenerator[schema.Policy, policyDiff], error) {
-	var oldSchemaColumnsByName map[string]schema.Column
-	if oldTable != nil {
-		if oldTable.SchemaQualifiedName != table.SchemaQualifiedName {
-			return nil, fmt.Errorf("old and new tables must have the same schema-qualified name. new=%s, old=%s", table.GetFQEscapedName(), oldTable.GetFQEscapedName())
-		}
-		oldSchemaColumnsByName = buildSchemaObjByNameMap(oldTable.Columns)
-	}
-
-	return legacyToNewSqlVertexGenerator[schema.Policy, policyDiff](&policySQLVertexGenerator{
-		table:                  table,
-		oldTable:               oldTable,
-		oldSchemaColumnsByName: oldSchemaColumnsByName,
-	}), nil
-}
-
-func (psg *policySQLVertexGenerator) Add(p schema.Policy) ([]Statement, error) {
+func (s policySQL) create(p schema.Policy) ([]Statement, error) {
 	sb := strings.Builder{}
-	sb.WriteString(fmt.Sprintf("CREATE POLICY %s ON %s", p.EscapedName, psg.table.GetFQEscapedName()))
+	sb.WriteString(fmt.Sprintf("CREATE POLICY %s ON %s", p.EscapedName, s.table.GetFQEscapedName()))
 
 	typeModifier := "RESTRICTIVE"
 	if p.IsPermissive {
@@ -211,7 +185,7 @@ func (psg *policySQLVertexGenerator) Add(p schema.Policy) ([]Statement, error) {
 		LockTimeout: lockTimeoutDefault,
 		Hazards:     []MigrationHazard{hazard},
 	}}
-	stmts = append(stmts, commentDDLForAdd(commentTargetPolicy(p.EscapedName, psg.table.SchemaQualifiedName), p.Description)...)
+	stmts = append(stmts, commentDDLForAdd(commentTargetPolicy(p.EscapedName, s.table), p.Description)...)
 	return stmts, nil
 }
 
@@ -232,20 +206,22 @@ func policyCharToSQL(c schema.PolicyCmd) (string, error) {
 	}
 }
 
-func (psg *policySQLVertexGenerator) Delete(p schema.Policy) ([]Statement, error) {
+func (s policySQL) drop(p schema.Policy) Statement {
 	hazard := migrationHazardRestrictivePolicyRemoved
 	if p.IsPermissive {
 		hazard = migrationHazardPermissivePolicyRemoved
 	}
-	return []Statement{{
-		DDL:         fmt.Sprintf("DROP POLICY %s ON %s", p.EscapedName, psg.table.GetFQEscapedName()),
+	return Statement{
+		DDL:         fmt.Sprintf("DROP POLICY %s ON %s", p.EscapedName, s.table.GetFQEscapedName()),
 		Timeout:     statementTimeoutDefault,
 		LockTimeout: lockTimeoutDefault,
 		Hazards:     []MigrationHazard{hazard},
-	}}, nil
+	}
 }
 
-func (psg *policySQLVertexGenerator) Alter(diff policyDiff) ([]Statement, error) {
+// alter returns the ALTER POLICY and COMMENT ON POLICY statements that change diff.old into
+// diff.new, or ErrNotImplemented when ALTER POLICY cannot express the change.
+func (s policySQL) alter(diff policyDiff) ([]Statement, error) {
 	oldCopy := diff.old
 	// Mask Description: a comment-only diff is altered via an explicit COMMENT statement
 	// emitted at the end. Without masking it would trip the unsupported-diff check below.
@@ -277,7 +253,7 @@ func (psg *policySQLVertexGenerator) Alter(diff policyDiff) ([]Statement, error)
 		return nil, fmt.Errorf("unsupported diff %s: %w", d, ErrNotImplemented)
 	}
 
-	commentStmts := commentDDLForAlter(commentTargetPolicy(diff.new.EscapedName, psg.table.SchemaQualifiedName), diff.old.Description, diff.new.Description)
+	commentStmts := commentDDLForAlter(commentTargetPolicy(diff.new.EscapedName, s.table), diff.old.Description, diff.new.Description)
 
 	if len(alterPolicyParts) == 0 {
 		// No structural diff — return the comment-only diff (possibly empty).
@@ -285,7 +261,7 @@ func (psg *policySQLVertexGenerator) Alter(diff policyDiff) ([]Statement, error)
 	}
 
 	sb := strings.Builder{}
-	sb.WriteString(fmt.Sprintf("ALTER POLICY %s ON %s\n\t", diff.new.EscapedName, psg.table.GetFQEscapedName()))
+	sb.WriteString(fmt.Sprintf("ALTER POLICY %s ON %s\n\t", diff.new.EscapedName, s.table.GetFQEscapedName()))
 	sb.WriteString(strings.Join(alterPolicyParts, "\n\t"))
 
 	stmts := []Statement{{
@@ -298,18 +274,130 @@ func (psg *policySQLVertexGenerator) Alter(diff policyDiff) ([]Statement, error)
 	return stmts, nil
 }
 
-func (psg *policySQLVertexGenerator) GetSQLVertexId(p schema.Policy, diffType diffType) sqlVertexId {
-	return buildPolicyVertexId(psg.table.SchemaQualifiedName, p.EscapedName, diffType)
-}
-
 func buildPolicyVertexId(owningTable schema.SchemaQualifiedName, policyEscapedName string, diffType diffType) sqlVertexId {
 	return buildSchemaObjVertexId("policy", fmt.Sprintf("%s.%s", owningTable.GetFQEscapedName(), policyEscapedName), diffType)
 }
 
-// tablePoliciesSQLVertexGenerator emits the CREATE POLICY and ALTER POLICY statements of a table
-// as one vertex per table, separate from the table's own vertex. The vertex runs after the table's
-// statements and after every function and relation those policies name, and no other vertex runs
-// after it: nothing in a schema depends on a policy.
+// policyReplacement is one policy of a table the plan keeps that the plan changes, as one value:
+// altered in place (policyAlter), or dropped and created again (policyRecreate). Its statements
+// come out together, in the table's policy vertex, so the table is never without the policy for
+// longer than the change itself.
+type policyReplacement interface {
+	newPolicy() schema.Policy
+	statements(sql policySQL) ([]Statement, error)
+}
+
+// policyAlter changes a policy in place: ALTER POLICY and COMMENT ON POLICY.
+type policyAlter struct {
+	diff policyDiff
+}
+
+func (r policyAlter) newPolicy() schema.Policy {
+	return r.diff.new
+}
+
+func (r policyAlter) statements(sql policySQL) ([]Statement, error) {
+	return sql.alter(r.diff)
+}
+
+// policyRecreate replaces a policy ALTER POLICY cannot change: its DROP POLICY, then at once its
+// CREATE POLICY.
+type policyRecreate struct {
+	old, new schema.Policy
+}
+
+func (r policyRecreate) newPolicy() schema.Policy {
+	return r.new
+}
+
+func (r policyRecreate) statements(sql policySQL) ([]Statement, error) {
+	create, err := sql.create(r.new)
+	if err != nil {
+		return nil, err
+	}
+	return append([]Statement{sql.drop(r.old)}, create...), nil
+}
+
+// tablePolicyChanges is what the plan does to the policies of a table it keeps.
+type tablePolicyChanges struct {
+	// dropped are dropped among the table's own statements, before its columns change: the
+	// policies the new schema no longer declares, and a re-created policy whose old expression reads
+	// a column whose type the plan changes. PostgreSQL refuses ALTER COLUMN ... TYPE while a policy
+	// reads the column, so that policy cannot be replaced whole after the table's statements: its
+	// drop precedes them and its create (in created) follows them.
+	dropped []schema.Policy
+	// created are created in the table's policy vertex: the policies the old schema does not
+	// declare, and the re-created policies whose drop is in dropped.
+	created []schema.Policy
+	// replaced are the changed policies replaced whole in the table's policy vertex.
+	replaced []policyReplacement
+}
+
+func buildTablePolicyChanges(diff tableDiff) tablePolicyChanges {
+	typeChangedColumns := make(map[string]bool)
+	for _, columnDiff := range diff.columnsDiff.alters {
+		if changesColumnType(columnDiff.old, columnDiff.new) {
+			typeChangedColumns[columnDiff.old.Name] = true
+		}
+	}
+	readsTypeChangedColumn := func(p schema.Policy) bool {
+		for _, column := range p.Columns {
+			if typeChangedColumns[column] {
+				return true
+			}
+		}
+		return false
+	}
+
+	deletedByName := buildSchemaObjByNameMap(diff.policiesDiff.deletes)
+	addedByName := buildSchemaObjByNameMap(diff.policiesDiff.adds)
+
+	var changes tablePolicyChanges
+	for _, policy := range diff.policiesDiff.deletes {
+		if _, recreated := addedByName[policy.GetName()]; recreated && !readsTypeChangedColumn(policy) {
+			continue
+		}
+		changes.dropped = append(changes.dropped, policy)
+	}
+	for _, policy := range diff.policiesDiff.adds {
+		old, recreated := deletedByName[policy.GetName()]
+		if !recreated || readsTypeChangedColumn(old) {
+			changes.created = append(changes.created, policy)
+			continue
+		}
+		changes.replaced = append(changes.replaced, policyRecreate{old: old, new: policy})
+	}
+	for _, alter := range diff.policiesDiff.alters {
+		changes.replaced = append(changes.replaced, policyAlter{diff: alter})
+	}
+	return changes
+}
+
+// dropPoliciesPartialGraph returns the drops of a kept table's policies that run among the
+// table's own statements (tablePolicyChanges.dropped). Each runs before the alteration of every
+// column its expression reads: PostgreSQL refuses to change the type of a column a policy reads.
+func dropPoliciesPartialGraph(table schema.SchemaQualifiedName, dropped []schema.Policy) partialSQLGraph {
+	sql := policySQL{table: table}
+	var graph partialSQLGraph
+	for _, policy := range dropped {
+		vertexId := buildPolicyVertexId(table, policy.EscapedName, diffTypeDelete)
+		graph.vertices = append(graph.vertices, sqlVertex{
+			id:         vertexId,
+			priority:   sqlPriorityLater,
+			statements: []Statement{sql.drop(policy)},
+		})
+		for _, column := range policy.Columns {
+			graph.dependencies = append(graph.dependencies, mustRun(vertexId).before(buildColumnVertexId(column, diffTypeAddAlter)))
+		}
+	}
+	return graph
+}
+
+// tablePoliciesSQLVertexGenerator emits, as one vertex per table, the policy statements that run
+// after the table's own statements: the creates, the replacements of changed policies, and then
+// enabling and forcing RLS. The vertex runs after the table's statements and after every function
+// and relation the policies it writes name; on a table the plan keeps, it runs before the table's
+// column drops (see buildTableContractVertexId). Nothing else in a schema depends on a policy.
 //
 // A policy expression can call a function whose SQL-standard body reads the policy's table. The
 // real order is table → function → policy, which is acyclic, but a policy emitted inside the
@@ -318,9 +406,9 @@ func buildPolicyVertexId(owningTable schema.SchemaQualifiedName, policyEscapedNa
 // table — its indexes, foreign keys, triggers, the routines that read it — would likewise be held
 // behind what the policy names.
 //
-// A policy's DROP stays among the table's own statements: it has to run before the table drops a
-// column the policy reads, and it needs nothing the plan creates. A policy that cannot be altered
-// after the table's statements is re-created instead (see buildPolicyDiffs).
+// A policy's change is one value (policyReplacement), emitted whole here: between the table's
+// statements, which add and alter the columns the new expression reads, and the table's column
+// drops, which remove the columns only the old expression reads.
 type tablePoliciesSQLVertexGenerator struct {
 	// droppedRelationsByName are the relations the plan drops (see buildDroppedRelationsByName).
 	droppedRelationsByName map[string]bool
@@ -336,58 +424,54 @@ func newTablePoliciesSQLVertexGenerator(droppedRelationsByName map[string]bool) 
 func (g *tablePoliciesSQLVertexGenerator) AddAll(tables []schema.Table) (partialSQLGraph, error) {
 	var graph partialSQLGraph
 	for _, table := range tables {
-		policyGenerator, err := newPolicySQLVertexGenerator(nil, table)
-		if err != nil {
-			return partialSQLGraph{}, fmt.Errorf("creating policy sql vertex generator: %w", err)
-		}
+		sql := policySQL{table: table.SchemaQualifiedName}
 		var stmts []Statement
 		for _, policy := range table.Policies {
-			addPolicyPartialGraph, err := policyGenerator.Add(policy)
+			createStmts, err := sql.create(policy)
 			if err != nil {
 				return partialSQLGraph{}, fmt.Errorf("generating add policy statements for policy %s: %w", policy.EscapedName, err)
 			}
 			// Remove hazards from statements since the table is brand new
-			stmts = append(stmts, stripMigrationHazards(addPolicyPartialGraph.statements()...)...)
+			stmts = append(stmts, stripMigrationHazards(createStmts...)...)
 		}
 		graph = concatPartialGraphs(graph, g.vertex(table, table.Policies, stmts))
 	}
 	return graph, nil
 }
 
-// AlterAll returns, for every table the plan keeps, the vertex that creates and alters its
-// policies and then enables and forces RLS, so that RLS never applies before the policies that
-// admit the table's readers exist. It also orders the table's own vertex, which drops policies,
-// and the policy vertex, which alters them, before the drop of every relation the old expression
-// reads and the new one does not.
+// AlterAll returns, for every table the plan keeps, the vertex that creates its new policies,
+// replaces its changed ones and then enables and forces RLS, so that RLS never applies before the
+// policies that admit the table's readers exist. It also orders the vertex that drops or changes
+// each policy before the drop of every relation the old expression reads and the new one does not.
 func (g *tablePoliciesSQLVertexGenerator) AlterAll(diffs []tableDiff) (partialSQLGraph, error) {
 	var graph partialSQLGraph
 	for _, diff := range diffs {
-		oldTable := diff.old
-		policyGenerator, err := newPolicySQLVertexGenerator(&oldTable, diff.new)
-		if err != nil {
-			return partialSQLGraph{}, fmt.Errorf("creating policy sql vertex generator: %w", err)
-		}
+		tableName := diff.new.SchemaQualifiedName
+		sql := policySQL{table: tableName}
+		changes := buildTablePolicyChanges(diff)
 
 		var stmts []Statement
 		var written []schema.Policy
-		for _, policy := range diff.policiesDiff.adds {
-			addPolicyPartialGraph, err := policyGenerator.Add(policy)
+		for _, policy := range changes.created {
+			createStmts, err := sql.create(policy)
 			if err != nil {
 				return partialSQLGraph{}, fmt.Errorf("generating add policy statements for policy %s: %w", policy.EscapedName, err)
 			}
-			stmts = append(stmts, addPolicyPartialGraph.statements()...)
+			stmts = append(stmts, createStmts...)
 			written = append(written, policy)
 		}
-		for _, policyDiff := range diff.policiesDiff.alters {
-			alterPolicyPartialGraph, err := policyGenerator.Alter(policyDiff)
+		replacedByName := make(map[string]bool)
+		for _, replacement := range changes.replaced {
+			replaceStmts, err := replacement.statements(sql)
 			if err != nil {
-				return partialSQLGraph{}, fmt.Errorf("generating alter policy statements for policy %s: %w", policyDiff.new.EscapedName, err)
+				return partialSQLGraph{}, fmt.Errorf("generating statements for policy %s: %w", replacement.newPolicy().EscapedName, err)
 			}
-			if len(alterPolicyPartialGraph.statements()) == 0 {
+			if len(replaceStmts) == 0 {
 				continue
 			}
-			stmts = append(stmts, alterPolicyPartialGraph.statements()...)
-			written = append(written, policyDiff.new)
+			stmts = append(stmts, replaceStmts...)
+			written = append(written, replacement.newPolicy())
+			replacedByName[replacement.newPolicy().GetName()] = true
 		}
 		if diff.new.RLSEnabled && !diff.old.RLSEnabled {
 			stmts = append(stmts, enableRLSForTable(diff.new))
@@ -398,15 +482,13 @@ func (g *tablePoliciesSQLVertexGenerator) AlterAll(diffs []tableDiff) (partialSQ
 
 		if len(stmts) > 0 {
 			graph = concatPartialGraphs(graph, g.vertex(diff.new, written, stmts))
+			graph.dependencies = append(graph.dependencies,
+				mustRun(buildTablePoliciesVertexId(tableName)).before(buildTableContractVertexId(tableName)))
 		}
 
-		// An altered policy changes in the policy vertex. Every other changed policy is dropped before
-		// the table's statements: by the table's own vertex, or by the release of a function it calls
+		// A replaced policy changes in the policy vertex. Every other changed policy is dropped before
+		// the table's column drops: by the table's own vertex, or by the release of a function it calls
 		// (see detachFunctionDependents), which runs before the table's vertex.
-		alteredByName := make(map[string]bool)
-		for _, policyDiff := range diff.policiesDiff.alters {
-			alteredByName[policyDiff.old.GetName()] = true
-		}
 		newPoliciesByName := buildSchemaObjByNameMap(diff.new.Policies)
 		for _, oldPolicy := range diff.old.Policies {
 			var newPolicy *schema.Policy
@@ -416,9 +498,9 @@ func (g *tablePoliciesSQLVertexGenerator) AlterAll(diffs []tableDiff) (partialSQ
 				}
 				newPolicy = &p
 			}
-			changedBy := buildTableVertexId(diff.new.SchemaQualifiedName, diffTypeAddAlter)
-			if alteredByName[oldPolicy.GetName()] {
-				changedBy = buildTablePoliciesVertexId(diff.new.SchemaQualifiedName)
+			changedBy := buildTableVertexId(tableName, diffTypeAddAlter)
+			if replacedByName[oldPolicy.GetName()] {
+				changedBy = buildTablePoliciesVertexId(tableName)
 			}
 			graph.dependencies = append(graph.dependencies, g.stoppedReadingDependencies(changedBy, oldPolicy, newPolicy)...)
 		}
@@ -484,26 +566,4 @@ func (g *tablePoliciesSQLVertexGenerator) stoppedReadingDependencies(vertexId sq
 
 func buildTablePoliciesVertexId(tableName schema.SchemaQualifiedName) sqlVertexId {
 	return buildSchemaObjVertexId("table_policies", tableName.GetFQEscapedName(), diffTypeAddAlter)
-}
-
-// GetAddAlterDependencies returns none: a policy's CREATE and ALTER are not placed in the table's
-// statement graph but in the table's policy vertex, which tablePoliciesSQLVertexGenerator orders.
-func (psg *policySQLVertexGenerator) GetAddAlterDependencies(_, _ schema.Policy) ([]dependency, error) {
-	return nil, nil
-}
-
-func (psg *policySQLVertexGenerator) GetDeleteDependencies(pol schema.Policy) ([]dependency, error) {
-	var deps []dependency
-
-	columns, err := getTargetColumns(pol.Columns, psg.oldSchemaColumnsByName)
-	if err != nil {
-		return nil, fmt.Errorf("getting target columns: %w", err)
-	}
-	// The policy needs to be deleted before all the columns it references are deleted or add/altered
-	for _, c := range columns {
-		deps = append(deps, mustRun(psg.GetSQLVertexId(pol, diffTypeDelete)).before(buildColumnVertexId(c.Name, diffTypeDelete)))
-		deps = append(deps, mustRun(psg.GetSQLVertexId(pol, diffTypeDelete)).before(buildColumnVertexId(c.Name, diffTypeAddAlter)))
-	}
-
-	return deps, nil
 }

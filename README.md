@@ -64,16 +64,25 @@ feature areas on top of it:
   changed policy that still reads a relation the plan drops and re-creates is
   not ordered against that relation, so such a plan fails validation at the
   relation's `DROP`
-- Policies ordered by what they name, and nothing ordered by a policy. The
-  `CREATE POLICY` and `ALTER POLICY` statements of a table, new or existing,
-  run after the table's own statements and after every function and relation
-  their expressions name, and no other statement waits for them: a table's
-  indexes, constraints and triggers, and a routine whose `BEGIN ATOMIC` body
-  reads the table, are ordered by the table, not by its policies. On an
-  existing table, enabling and forcing RLS run after its policies are created.
-  A policy's `DROP` stays with the table's statements, before the drop of any
-  column it reads, so a policy whose old expression reads a column the table
-  drops is dropped there and created again afterwards rather than altered
+- Policies ordered by what they name, and nothing ordered by a policy. A
+  table's policies are written by one vertex per table, after the table's own
+  statements and after every function and relation their expressions name; no
+  other statement waits for it except, on an existing table, the drops of the
+  table's columns: a table's indexes, constraints and triggers, and a routine
+  whose `BEGIN ATOMIC` body reads the table, are ordered by the table, not by
+  its policies. A changed policy is changed whole there: either one
+  `ALTER POLICY`, or, when `ALTER POLICY` cannot express the change (its
+  command, permissive or restrictive), its `DROP POLICY` immediately followed
+  by its `CREATE POLICY`. On an existing table this runs after the columns the
+  new expression reads are added and before the columns only the old one reads
+  are dropped, so a policy that stops reading a dropped column is altered, not
+  re-created. A policy re-created around a function the plan drops and creates
+  again is dropped before that function and created by the same vertex, and
+  enabling and forcing RLS on an existing table run after every policy that
+  vertex creates. Exception: a re-created policy whose old expression reads a
+  column whose type the plan changes is dropped among the table's statements,
+  before the type change PostgreSQL refuses while the policy exists, and
+  created by the policy vertex after them
 - Table storage parameters (`pg_class.reloptions`): a new table's `CREATE TABLE`
   carries its `WITH (...)`, a changed parameter is planned as
   `ALTER TABLE ... SET/RESET`, and plan validation compares them

@@ -53,8 +53,7 @@ func TestPolicySQLGenerator_Add_EscapesRoleNames(t *testing.T) {
 			EscapedName: `"foo"`,
 		},
 	}
-	psg, err := newPolicySQLVertexGenerator(nil, table)
-	require.NoError(t, err)
+	sql := policySQL{table: table.SchemaQualifiedName}
 
 	for _, tc := range []struct {
 		name        string
@@ -78,16 +77,15 @@ func TestPolicySQLGenerator_Add_EscapesRoleNames(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			graph, err := psg.Add(schema.Policy{
+			stmts, err := sql.create(schema.Policy{
 				EscapedName:  `"test_policy"`,
 				IsPermissive: true,
 				AppliesTo:    tc.appliesTo,
 				Cmd:          schema.AllPolicyCmd,
 			})
 			require.NoError(t, err)
-			require.NotEmpty(t, graph.vertices)
-			require.NotEmpty(t, graph.vertices[0].statements)
-			ddl := graph.vertices[0].statements[0].DDL
+			require.NotEmpty(t, stmts)
+			ddl := stmts[0].DDL
 			assert.Contains(t, ddl, tc.expectedSub)
 		})
 	}

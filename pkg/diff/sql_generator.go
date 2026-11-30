@@ -670,15 +670,7 @@ func buildTableDiff(oldTable, newTable schema.Table, _, _ int) (diff tableDiff, 
 		return tableDiff{}, false, fmt.Errorf("diffing check cons: %w", err)
 	}
 
-	var nilableOldTable *schema.Table
-	if !cmp.Equal(oldTable, schema.Table{}) {
-		nilableOldTable = &oldTable
-	}
-	psg, err := newPolicySQLVertexGenerator(nilableOldTable, newTable)
-	if err != nil {
-		return tableDiff{}, false, fmt.Errorf("creating policy sql vertex generator: %w", err)
-	}
-	policiesDiff, err := buildPolicyDiffs(psg, oldTable.Policies, newTable.Policies, buildSchemaObjByNameMap(newTable.Columns))
+	policiesDiff, err := buildPolicyDiffs(newTable.SchemaQualifiedName, oldTable.Policies, newTable.Policies)
 	if err != nil {
 		return tableDiff{}, false, fmt.Errorf("diffing policies: %w", err)
 
@@ -849,6 +841,11 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 		return nil, fmt.Errorf("resolving altered table policies: %w", err)
 	}
 	partialGraph = concatPartialGraphs(partialGraph, alteredTablePoliciesPartialGraph)
+	tableContractGraph, err := tableContractPartialGraph(diff.tableDiffs.alters)
+	if err != nil {
+		return nil, fmt.Errorf("resolving table column drops: %w", err)
+	}
+	partialGraph = concatPartialGraphs(partialGraph, tableContractGraph)
 
 	defaultPrivilegeStatements, err := diff.defaultPrivilegeDiffs.resolveToSQLGroupedByEffect(&defaultPrivilegeSQLGenerator{})
 	if err != nil {
@@ -1462,7 +1459,12 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 	if err != nil {
 		return nil, err
 	}
-	columnsPartialGraph, err := generatePartialGraph(columnGenerator, diff.columnsDiff)
+	// The column drops are not the table's own statements: they run in the table's contract vertex,
+	// after its policy vertex (see tableContractPartialGraph).
+	columnsPartialGraph, err := generatePartialGraph(columnGenerator, listDiff[schema.Column, columnDiff]{
+		adds:   diff.columnsDiff.adds,
+		alters: diff.columnsDiff.alters,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("resolving index diff: %w", err)
 	}
@@ -1491,21 +1493,9 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 		dropTempCCs = append(dropTempCCs, dropTempCCsPartialGraph.statements()...)
 	}
 
-	var nilableOldTable *schema.Table
-	if !cmp.Equal(diff.old, schema.Table{}) {
-		nilableOldTable = &diff.old
-	}
-	policyGenerator, err := newPolicySQLVertexGenerator(nilableOldTable, diff.new)
-	if err != nil {
-		return nil, fmt.Errorf("creating policy sql vertex generator: %w", err)
-	}
-	// Only the policy drops are the table's own statements; its policy creates and alters are
-	// emitted by tablePoliciesSQLVertexGenerator, after the table's statements.
-	policiesPartialGraph, err := generatePartialGraph(policyGenerator, listDiff[schema.Policy, policyDiff]{deletes: diff.policiesDiff.deletes})
-	if err != nil {
-		return nil, fmt.Errorf("resolving policy sql: %w", err)
-	}
-	partialGraph = concatPartialGraphs(partialGraph, policiesPartialGraph)
+	// Only some policy drops are the table's own statements (see tablePolicyChanges.dropped); its
+	// policy creates and replacements are emitted by tablePoliciesSQLVertexGenerator.
+	partialGraph = concatPartialGraphs(partialGraph, dropPoliciesPartialGraph(diff.new.SchemaQualifiedName, buildTablePolicyChanges(diff).dropped))
 
 	privilegeGenerator := newPrivilegeSQLVertexGenerator(diff.new.SchemaQualifiedName)
 	privilegesPartialGraph, err := generatePartialGraph(privilegeGenerator, diff.privilegesDiff)
@@ -1537,6 +1527,52 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 	stmts = append(stmts, dropTempCCs...)
 
 	return stmts, nil
+}
+
+// tableContractPartialGraph returns, for every table the plan keeps that loses columns, the vertex
+// that drops them: after the table's own statements (which add and alter its columns) and after
+// the table's policy vertex (tablePoliciesSQLVertexGenerator). A changed policy is thereby changed
+// in one place, between the columns its new expression reads appearing and the columns only its old
+// expression reads going away. Everything else a dropped column takes with it — an index, a check
+// constraint, a policy dropped among the table's statements, a routine that reads it — is already
+// ordered before the table's own statements, and so before this vertex.
+func tableContractPartialGraph(diffs []tableDiff) (partialSQLGraph, error) {
+	var graph partialSQLGraph
+	for _, diff := range diffs {
+		if len(diff.columnsDiff.deletes) == 0 {
+			continue
+		}
+		columnGenerator, err := newColumnSQLVertexGenerator(diff.new, diff.columnsDiff.adds)
+		if err != nil {
+			return partialSQLGraph{}, err
+		}
+		dropsPartialGraph, err := generatePartialGraph(columnGenerator, listDiff[schema.Column, columnDiff]{deletes: diff.columnsDiff.deletes})
+		if err != nil {
+			return partialSQLGraph{}, fmt.Errorf("resolving column drops of table %s: %w", diff.new.GetFQEscapedName(), err)
+		}
+		stmts, err := graphStatements(dropsPartialGraph)
+		if err != nil {
+			return partialSQLGraph{}, fmt.Errorf("ordering column drops of table %s: %w", diff.new.GetFQEscapedName(), err)
+		}
+		vertexId := buildTableContractVertexId(diff.new.SchemaQualifiedName)
+		graph = concatPartialGraphs(graph, partialSQLGraph{
+			vertices: []sqlVertex{{
+				id:         vertexId,
+				priority:   sqlPrioritySooner,
+				statements: stmts,
+			}},
+			dependencies: []dependency{
+				mustRun(vertexId).after(buildTableVertexId(diff.new.SchemaQualifiedName, diffTypeAddAlter)),
+			},
+		})
+	}
+	return graph, nil
+}
+
+// buildTableContractVertexId is the vertex that drops a kept table's columns (see
+// tableContractPartialGraph).
+func buildTableContractVertexId(tableName schema.SchemaQualifiedName) sqlVertexId {
+	return buildSchemaObjVertexId("table_contract", tableName.GetFQEscapedName(), diffTypeAddAlter)
 }
 
 // buildTableOptionsClause renders a relation's storage parameters as the inside of a WITH (...)
@@ -1734,9 +1770,9 @@ func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, _ schema.Table)
 			mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(buildTableVertexId(*table.ParentTable, diffTypeAddAlter)),
 		)
 	}
-	// A table's policy creates and alters are not its statements and add no dependency here: they
-	// have their own vertex (tablePoliciesSQLVertexGenerator), so what they name does not hold back
-	// the table, nor anything ordered after it.
+	// A table's policy creates and replacements are not its statements and add no dependency here:
+	// they have their own vertex (tablePoliciesSQLVertexGenerator), so what they name does not hold
+	// back the table, nor anything ordered after it.
 	return deps, nil
 }
 
@@ -2016,8 +2052,7 @@ func (csg *columnSQLVertexGenerator) Alter(diff columnDiff) ([]Statement, error)
 		})
 	}
 
-	if !strings.EqualFold(oldColumn.Type, newColumn.Type) ||
-		!strings.EqualFold(oldColumn.Collation.GetFQEscapedName(), newColumn.Collation.GetFQEscapedName()) {
+	if changesColumnType(oldColumn, newColumn) {
 		stmts = append(stmts,
 			[]Statement{
 				csg.generateTypeTransformationStatement(
@@ -2058,6 +2093,13 @@ func (csg *columnSQLVertexGenerator) Alter(diff columnDiff) ([]Statement, error)
 	stmts = append(stmts, commentDDLForAlter(commentTargetColumn(csg.tableName, newColumn.Name), oldColumn.Description, newColumn.Description)...)
 
 	return stmts, nil
+}
+
+// changesColumnType reports whether altering old into new runs ALTER COLUMN ... TYPE: its type or
+// its collation changes.
+func changesColumnType(old, new schema.Column) bool {
+	return !strings.EqualFold(old.Type, new.Type) ||
+		!strings.EqualFold(old.Collation.GetFQEscapedName(), new.Collation.GetFQEscapedName())
 }
 
 func (csg *columnSQLVertexGenerator) generateTypeTransformationStatement(
