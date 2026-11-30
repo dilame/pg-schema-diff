@@ -83,6 +83,13 @@ feature areas on top of it:
   column whose type the plan changes is dropped among the table's statements,
   before the type change PostgreSQL refuses while the policy exists, and
   created by the policy vertex after them
+- Trigger statements that parse back into the trigger they were read from.
+  PostgreSQL stores a row comparison `ROW(…) IS DISTINCT FROM ROW(…)` in a
+  trigger's `WHEN` as a chain of `OR`s nested to the left, which
+  `pg_get_triggerdef` prints with every parenthesis and the grammar flattens
+  when the printed text is parsed. A trigger's statement prints every such chain
+  back as the row comparison, so a created or re-created trigger holds exactly
+  the target's condition and the next plan is empty
 - Table storage parameters (`pg_class.reloptions`): a new table's `CREATE TABLE`
   carries its `WITH (...)`, a changed parameter is planned as
   `ALTER TABLE ... SET/RESET`, and plan validation compares them
