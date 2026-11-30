@@ -551,6 +551,44 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
 		},
 	},
 	{
+		name: "Re-create a policy whose old expression reads a column whose type changes",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT PRIMARY KEY, owner_id INT);
+            ALTER TABLE foobar ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY foobar_owner_only ON foobar
+                AS RESTRICTIVE
+                FOR SELECT
+                TO PUBLIC
+                USING (owner_id = 1);
+		`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT PRIMARY KEY, owner_id BIGINT);
+            ALTER TABLE foobar ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY foobar_owner_only ON foobar
+                AS RESTRICTIVE
+                FOR ALL -- force-recreate the policy
+                TO PUBLIC
+                USING (owner_id = 1);
+		`,
+		},
+		// PostgreSQL refuses ALTER COLUMN ... TYPE while a policy reads the column, so the policy is
+		// dropped before the type change and created after it.
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeAuthzUpdate,
+			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
+			diff.MigrationHazardTypeImpactsDatabasePerformance,
+		},
+		expectedPlanDDL: []string{
+			"DROP POLICY \"foobar_owner_only\" ON \"public\".\"foobar\"",
+			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"owner_id\" SET DATA TYPE bigint using \"owner_id\"::bigint",
+			"ANALYZE \"public\".\"foobar\" (\"owner_id\")",
+			"CREATE POLICY \"foobar_owner_only\" ON \"public\".\"foobar\"\n\tAS RESTRICTIVE\n\tFOR ALL\n\tTO PUBLIC\n\tUSING ((owner_id = 1))",
+		},
+	},
+	{
 		name: "Re-create policy that references deleted columns and new columns (non-public schema)",
 		oldSchemaDDL: []string{
 			`
