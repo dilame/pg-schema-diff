@@ -64,9 +64,9 @@ func (c *compositeTypeSQLVertexGenerator) Add(ct schema.CompositeType) (partialS
 	stmts = append(stmts, privilegeStmts...)
 
 	// The type must exist before any consumer (table/function/procedure/trigger)
-	// is added or altered. We add blanket "after-this" dependencies on the type
-	// from every such consumer in the new schema; the topo sort will pick the
-	// correct order.
+	// is added or altered, except a relation whose row type one of its attributes
+	// uses: that relation must exist first. We add the dependencies from every
+	// consumer in the new schema; the topo sort will pick the correct order.
 	deps := c.consumerDepsForAddAlter(ct)
 	deps = append(deps, c.compositeTypeDepsForAddAlter(ct)...)
 	// Run after re-create (if recreated). Mirrors the view/mview pattern.
@@ -86,9 +86,9 @@ func (c *compositeTypeSQLVertexGenerator) Delete(ct schema.CompositeType) (parti
 	deleteVertexId := buildCompositeTypeVertexId(ct.SchemaQualifiedName, diffTypeDelete)
 
 	// The type must be dropped after every consumer (in the OLD schema) is
-	// dropped or altered to no longer reference it. Add blanket
-	// "before-this" dependencies on the type's delete from every consumer's
-	// delete and add/alter vertices.
+	// dropped or altered to no longer reference it, and before a relation whose
+	// row type one of its attributes used is dropped. Add the dependencies from
+	// every consumer's delete and add/alter vertices.
 	deps := c.consumerDepsForDelete(ct)
 	deps = append(deps, c.compositeTypeDepsForDelete(ct)...)
 
@@ -203,13 +203,22 @@ func dependsOnAnyRecreatedType(deps []schema.SchemaQualifiedName, recreated map[
 
 // consumerDepsForAddAlter returns dependency edges that force the
 // composite type's CREATE to run before any consumer's CREATE/ALTER in
-// the new schema.
+// the new schema, and after every relation whose row type one of its
+// attributes uses.
 func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.CompositeType) []dependency {
 	addVertexId := buildCompositeTypeVertexId(ct.SchemaQualifiedName, diffTypeAddAlter)
 
 	var deps []dependency
 	for _, t := range c.newSchema.Tables {
+		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
+			// The table's row type does not exist until the table is created; the edge
+			// below orders the type after the table instead of before it.
+			continue
+		}
 		deps = append(deps, mustRun(addVertexId).before(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
+	}
+	for _, relation := range ct.DependsOnRelations {
+		deps = append(deps, mustRun(addVertexId).after(buildRelationVertexId(relation, diffTypeAddAlter)))
 	}
 	for _, f := range c.newSchema.Functions {
 		deps = append(deps, mustRun(addVertexId).before(buildFunctionVertexId(f.SchemaQualifiedName, diffTypeAddAlter)))
@@ -218,6 +227,15 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 		deps = append(deps, mustRun(addVertexId).before(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	return deps
+}
+
+func compositeTypeDependsOnRelation(ct schema.CompositeType, relationName schema.SchemaQualifiedName) bool {
+	for _, relation := range ct.DependsOnRelations {
+		if relation.GetName() == relationName.GetName() {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *compositeTypeSQLVertexGenerator) compositeTypeDepsForAddAlter(ct schema.CompositeType) []dependency {
@@ -262,8 +280,16 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForDelete(ct schema.Compos
 
 	var deps []dependency
 	for _, t := range c.oldSchema.Tables {
-		deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
+		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
+			// The type must be dropped before the table whose row type its attributes use.
+			deps = append(deps, mustRun(deleteVertexId).before(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
+		} else {
+			deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
+		}
 		deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
+	}
+	for _, relation := range ct.DependsOnRelations {
+		deps = append(deps, mustRun(deleteVertexId).before(buildRelationVertexId(relation, diffTypeDelete)))
 	}
 	for _, f := range c.oldSchema.Functions {
 		deps = append(deps, mustRun(deleteVertexId).after(buildFunctionVertexId(f.SchemaQualifiedName, diffTypeDelete)))

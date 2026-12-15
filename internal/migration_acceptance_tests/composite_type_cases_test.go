@@ -346,6 +346,77 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 		`},
 		expectedPlanErrorIs: diff.ErrNotImplemented,
 	},
+	{
+		name:         "create composite type with attribute typed by the row type of a newly created table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (artwork artwork, reason text);
+		`},
+	},
+	{
+		name:         "create composite type with array attribute typed by the row type of a newly created table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_batch AS (artworks artwork[], reason text);
+		`},
+	},
+	{
+		name: "create composite type with attribute typed by the row type of an existing table",
+		oldSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (artwork artwork, reason text);
+		`},
+	},
+	{
+		name: "drop composite type before dropping the table whose row type it uses",
+		oldSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (artwork artwork, reason text);
+		`},
+		newSchemaDDL: []string{},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeDeletesData,
+		},
+	},
+	{
+		name: "add attribute typed by the row type of a newly created table to an existing composite type",
+		oldSchemaDDL: []string{`
+			CREATE TYPE artwork_write_outcome AS (reason text);
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (reason text, artwork artwork);
+		`},
+	},
+	{
+		name: "add attribute typed by the row type of an existing table to an existing composite type",
+		oldSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (reason text);
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (reason text, artwork artwork);
+		`},
+	},
+	{
+		name: "remove attribute typed by a table's row type while dropping the table",
+		oldSchemaDDL: []string{`
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE artwork_write_outcome AS (reason text, artwork artwork);
+		`},
+		newSchemaDDL: []string{`
+			CREATE TYPE artwork_write_outcome AS (reason text);
+		`},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeDeletesData,
+		},
+	},
 }
 
 func TestCompositeTypeTestCases(t *testing.T) {
