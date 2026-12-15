@@ -170,6 +170,7 @@ func (s Schema) Normalize() Schema {
 
 func normalizeTable(t Table) Table {
 	t.DependsOnDomains = sortSchemaObjectsByName(t.DependsOnDomains)
+	t.DependsOnCompositeTypes = sortSchemaObjectsByName(t.DependsOnCompositeTypes)
 	// Don't normalize columns order. their order is derived from the postgres catalogs
 	// (relevant to data packing)
 	var normCheckConstraints []CheckConstraint
@@ -470,6 +471,11 @@ type Table struct {
 	// DependsOnDomains is the list of domains used as the type of at least one of the
 	// table's columns. The table must be created/altered after those domains exist.
 	DependsOnDomains []SchemaQualifiedName
+	// DependsOnCompositeTypes is the list of user-defined composite types used as the
+	// type of at least one of the table's columns, including references through array
+	// types. The table must be created/altered after those types exist and a type must
+	// be dropped after the table stops using it.
+	DependsOnCompositeTypes []SchemaQualifiedName
 }
 
 func (t Table) IsPartitioned() bool {
@@ -1882,6 +1888,10 @@ func (s *schemaFetcher) buildTable(
 	if err != nil {
 		return Table{}, fmt.Errorf("fetchDependsOnDomains(%s): %w", table.Oid, err)
 	}
+	dependsOnCompositeTypes, err := s.fetchDependsOnCompositeTypes(ctx, "pg_class", table.Oid)
+	if err != nil {
+		return Table{}, fmt.Errorf("fetchDependsOnCompositeTypes(%s): %w", table.Oid, err)
+	}
 	var columns []Column
 	for _, column := range rawColumns {
 		defaultDependsOnFunctions, err := parseJSONFunctionNames(column.DefaultDependsOnFunctions)
@@ -1960,19 +1970,20 @@ func (s *schemaFetcher) buildTable(
 		tableOptions = options
 	}
 	return Table{
-		SchemaQualifiedName: schemaQualifiedName,
-		Owner:               table.Owner,
-		Options:             tableOptions,
-		Columns:             columns,
-		DependsOnDomains:    dependsOnDomains,
-		CheckConstraints:    checkConsByTable[schemaQualifiedName.GetFQEscapedName()],
-		Policies:            policiesByTable[schemaQualifiedName.GetFQEscapedName()],
-		Privileges:          privilegesByTable[schemaQualifiedName.GetFQEscapedName()],
-		ColumnPrivileges:    columnPrivilegesByTable[schemaQualifiedName.GetFQEscapedName()],
-		IsUnlogged:          table.IsUnlogged,
-		ReplicaIdentity:     ReplicaIdentity(table.ReplicaIdentity),
-		RLSEnabled:          table.RlsEnabled,
-		RLSForced:           table.RlsForced,
+		SchemaQualifiedName:     schemaQualifiedName,
+		Owner:                   table.Owner,
+		Options:                 tableOptions,
+		Columns:                 columns,
+		DependsOnDomains:        dependsOnDomains,
+		DependsOnCompositeTypes: dependsOnCompositeTypes,
+		CheckConstraints:        checkConsByTable[schemaQualifiedName.GetFQEscapedName()],
+		Policies:                policiesByTable[schemaQualifiedName.GetFQEscapedName()],
+		Privileges:              privilegesByTable[schemaQualifiedName.GetFQEscapedName()],
+		ColumnPrivileges:        columnPrivilegesByTable[schemaQualifiedName.GetFQEscapedName()],
+		IsUnlogged:              table.IsUnlogged,
+		ReplicaIdentity:         ReplicaIdentity(table.ReplicaIdentity),
+		RLSEnabled:              table.RlsEnabled,
+		RLSForced:               table.RlsForced,
 
 		PartitionKeyDef: table.PartitionKeyDef,
 
