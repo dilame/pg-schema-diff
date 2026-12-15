@@ -58,13 +58,14 @@ feature areas on top of it:
   at `CREATE` whatever the setting and is ordered after what it reads
 - Schema-qualified object support, table persistence drift, ordering fixes
   (routines after signature relations, a composite type after the relations
-  whose row types its attributes use and before their drops, a policy's drop
-  or change before the drop of a relation its old expression reads and its new
-  one does not, columns added to an existing table in the target's physical
-  order, except that a generated column is added after the columns it reads).
-  Known limit: a changed policy that still reads a relation the plan drops and
-  re-creates is not ordered against that relation, so such a plan fails
-  validation at the relation's `DROP`
+  whose row types its attributes use and before their drops, a table after the
+  functions its column defaults call, a policy's drop or change before the
+  drop of a relation its old expression reads and its new one does not,
+  columns added to an existing table in the target's physical order, except
+  that a generated column is added after the columns it reads). Known limit: a
+  changed policy that still reads a relation the plan drops and re-creates is
+  not ordered against that relation, so such a plan fails validation at the
+  relation's `DROP`
 - Policies ordered by what they name, and nothing ordered by a policy. A
   table's policies are written by one vertex per table, after the table's own
   statements and after every function and relation their expressions name; no

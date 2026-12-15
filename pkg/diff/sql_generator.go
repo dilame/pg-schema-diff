@@ -816,14 +816,23 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 
 	var partialGraph partialSQLGraph
 
+	addedOrAlteredFunctionNames := make(map[string]bool)
+	for _, f := range diff.functionDiffs.adds {
+		addedOrAlteredFunctionNames[f.GetName()] = true
+	}
+	for _, fd := range diff.functionDiffs.alters {
+		addedOrAlteredFunctionNames[fd.new.GetName()] = true
+	}
+
 	tablePartialGraph, err := generatePartialGraph(legacyToNewSqlVertexGenerator[schema.Table, tableDiff](&tableSQLVertexGenerator{
-		randReader:              s.randReader,
-		deletedTablesByName:     deletedTablesByName,
-		tablesInNewSchemaByName: tablesInNewSchemaByName,
-		tableDiffsByName:        buildDiffByNameMap[schema.Table, tableDiff](diff.tableDiffs.alters),
-		droppedRelationsByName:  buildDroppedRelationsByName(diff),
-		defaultPrivileges:       diff.new.DefaultPrivileges,
-		applyingRole:            diff.old.ApplyingRole,
+		randReader:                  s.randReader,
+		deletedTablesByName:         deletedTablesByName,
+		tablesInNewSchemaByName:     tablesInNewSchemaByName,
+		tableDiffsByName:            buildDiffByNameMap[schema.Table, tableDiff](diff.tableDiffs.alters),
+		droppedRelationsByName:      buildDroppedRelationsByName(diff),
+		defaultPrivileges:           diff.new.DefaultPrivileges,
+		applyingRole:                diff.old.ApplyingRole,
+		addedOrAlteredFunctionNames: addedOrAlteredFunctionNames,
 	}), diff.tableDiffs)
 	if err != nil {
 		return nil, fmt.Errorf("resolving table diff: %w", err)
@@ -1220,6 +1229,10 @@ type tableSQLVertexGenerator struct {
 	// applyingRole is the role the plan runs as; a default privilege scoped to another role
 	// does not affect a table the plan creates.
 	applyingRole string
+	// addedOrAlteredFunctionNames holds the names of the functions the plan creates or alters:
+	// a column default calling one of them is resolved when the table or column is created, so
+	// the table must wait for the function. A function the plan leaves alone already exists.
+	addedOrAlteredFunctionNames map[string]bool
 }
 
 func (t *tableSQLVertexGenerator) Add(table schema.Table) ([]Statement, error) {
@@ -1769,6 +1782,18 @@ func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, _ schema.Table)
 		deps = append(deps,
 			mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(buildTableVertexId(*table.ParentTable, diffTypeAddAlter)),
 		)
+	}
+	// A column default is resolved when the table or column is created/altered: a function the
+	// default calls must exist first. A function the plan leaves alone already exists.
+	for _, column := range table.Columns {
+		for _, function := range column.DefaultDependsOnFunctions {
+			if !t.addedOrAlteredFunctionNames[function.GetName()] {
+				continue
+			}
+			deps = append(deps,
+				mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(buildFunctionVertexId(function, diffTypeAddAlter)),
+			)
+		}
 	}
 	// A table's policy creates and replacements are not its statements and add no dependency here:
 	// they have their own vertex (tablePoliciesSQLVertexGenerator), so what they name does not hold
