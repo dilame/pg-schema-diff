@@ -209,9 +209,10 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 
 	var deps []dependency
 	for _, t := range c.newSchema.Tables {
-		if !consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
-			continue
-		}
+		// Every table waits for the type, not only a table with a column of it: the table's own
+		// statements include its check constraints and column defaults, and its policies and
+		// indexes are ordered after it, so any of them can name the type without a column doing
+		// so. The delete side only waits for recorded consumers, so this edge closes no cycle.
 		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
 			// The table's row type does not exist until the table is created; the edge
 			// below orders the type after the table instead of before it.
