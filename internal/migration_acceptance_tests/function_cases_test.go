@@ -1204,6 +1204,37 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 	},
 	{
+		name:         "create a table after the function its column default calls",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION next_artwork_id() RETURNS bigint
+                LANGUAGE sql
+                BEGIN ATOMIC
+                    SELECT 1::bigint;
+                END;
+            CREATE TABLE z_artwork (id bigint NOT NULL);
+            CREATE TYPE artwork_outcome AS (artwork z_artwork);
+            CREATE TABLE a_holder
+            (
+                id bigint DEFAULT next_artwork_id(),
+                note text,
+                created_note text,
+                updated_note text,
+                deleted_note text,
+                archived_note text
+            );
+            COMMENT ON TABLE a_holder IS 'A table whose column default calls a function created in the same plan.';
+            COMMENT ON COLUMN a_holder.id IS 'The id from the function.';
+            COMMENT ON COLUMN a_holder.note IS 'A note.';
+            COMMENT ON COLUMN a_holder.created_note IS 'The creation note.';
+            COMMENT ON COLUMN a_holder.updated_note IS 'The update note.';
+            COMMENT ON COLUMN a_holder.deleted_note IS 'The deletion note.';
+            COMMENT ON COLUMN a_holder.archived_note IS 'The archive note.';
+			`,
+		},
+	},
+	{
 		name:         "a function whose body declares a variable of a type that exists nowhere fails validation",
 		oldSchemaDDL: nil,
 		newSchemaDDL: []string{

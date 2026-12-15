@@ -57,7 +57,9 @@ feature areas on top of it:
   (`--disable-plan-validation`), a wrong body is checked nowhere. A `BEGIN ATOMIC` body is checked
   at `CREATE` whatever the setting and is ordered after what it reads
 - Schema-qualified object support, table persistence drift, ordering fixes
-  (routines after signature relations, a policy's drop or change before the
+  (routines after signature relations, a composite type after the relations
+  whose row types its attributes use and before their drops, a table after the
+  functions its column defaults call, a policy's drop or change before the
   drop of a relation its old expression reads and its new one does not,
   columns added to an existing table in the target's physical order, except
   that a generated column is added after the columns it reads). Known limit: a

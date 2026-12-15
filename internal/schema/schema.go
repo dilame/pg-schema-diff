@@ -98,6 +98,7 @@ func (s Schema) Normalize() Schema {
 	for _, compositeType := range sortSchemaObjectsByName(s.CompositeTypes) {
 		compositeType.DependsOnCompositeTypes = sortSchemaObjectsByName(compositeType.DependsOnCompositeTypes)
 		compositeType.DependsOnDomains = sortSchemaObjectsByName(compositeType.DependsOnDomains)
+		compositeType.DependsOnRelations = sortSchemaObjectsByName(compositeType.DependsOnRelations)
 		compositeType.Privileges = sortSchemaObjectsByName(compositeType.Privileges)
 		normCompositeTypes = append(normCompositeTypes, compositeType)
 	}
@@ -381,6 +382,10 @@ type CompositeType struct {
 	// DependsOnCompositeTypes is the list of user-defined composite types referenced
 	// by this composite type's attributes, including references through array types.
 	DependsOnCompositeTypes []SchemaQualifiedName
+	// DependsOnRelations is the list of relations whose row type at least one of this
+	// composite type's attributes uses, including through an array type. The type must be
+	// created after they exist and dropped before they are dropped.
+	DependsOnRelations []RelationDependency
 	// Description is the comment attached to the type (pg_description). Empty means no comment.
 	Description string
 	// DependsOnDomains is the list of domains used as the type of at least one of this
@@ -1635,6 +1640,12 @@ func (s *schemaFetcher) fetchCompositeTypes(ctx context.Context, privilegesByNam
 			return nil, fmt.Errorf("fetchDependsOnDomains(%s): %w", e.relOid, err)
 		}
 		e.ct.DependsOnDomains = dependsOnDomains
+
+		dependsOnRelations, err := s.fetchDependsOnRelations(ctx, "pg_class", e.relOid)
+		if err != nil {
+			return nil, fmt.Errorf("fetchDependsOnRelations(%s): %w", e.relOid, err)
+		}
+		e.ct.DependsOnRelations = dependsOnRelations
 
 		consumers, err := s.q.GetCompositeTypeTableConsumers(ctx, e.typeOid)
 		if err != nil {
