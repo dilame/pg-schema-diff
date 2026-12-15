@@ -816,23 +816,20 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 
 	var partialGraph partialSQLGraph
 
-	addedOrAlteredFunctionNames := make(map[string]bool)
+	addedFunctionNames := make(map[string]bool)
 	for _, f := range diff.functionDiffs.adds {
-		addedOrAlteredFunctionNames[f.GetName()] = true
-	}
-	for _, fd := range diff.functionDiffs.alters {
-		addedOrAlteredFunctionNames[fd.new.GetName()] = true
+		addedFunctionNames[f.GetName()] = true
 	}
 
 	tablePartialGraph, err := generatePartialGraph(legacyToNewSqlVertexGenerator[schema.Table, tableDiff](&tableSQLVertexGenerator{
-		randReader:                  s.randReader,
-		deletedTablesByName:         deletedTablesByName,
-		tablesInNewSchemaByName:     tablesInNewSchemaByName,
-		tableDiffsByName:            buildDiffByNameMap[schema.Table, tableDiff](diff.tableDiffs.alters),
-		droppedRelationsByName:      buildDroppedRelationsByName(diff),
-		defaultPrivileges:           diff.new.DefaultPrivileges,
-		applyingRole:                diff.old.ApplyingRole,
-		addedOrAlteredFunctionNames: addedOrAlteredFunctionNames,
+		randReader:              s.randReader,
+		deletedTablesByName:     deletedTablesByName,
+		tablesInNewSchemaByName: tablesInNewSchemaByName,
+		tableDiffsByName:        buildDiffByNameMap[schema.Table, tableDiff](diff.tableDiffs.alters),
+		droppedRelationsByName:  buildDroppedRelationsByName(diff),
+		defaultPrivileges:       diff.new.DefaultPrivileges,
+		applyingRole:            diff.old.ApplyingRole,
+		addedFunctionNames:      addedFunctionNames,
 	}), diff.tableDiffs)
 	if err != nil {
 		return nil, fmt.Errorf("resolving table diff: %w", err)
@@ -1229,10 +1226,11 @@ type tableSQLVertexGenerator struct {
 	// applyingRole is the role the plan runs as; a default privilege scoped to another role
 	// does not affect a table the plan creates.
 	applyingRole string
-	// addedOrAlteredFunctionNames holds the names of the functions the plan creates or alters:
-	// a column default calling one of them is resolved when the table or column is created, so
-	// the table must wait for the function. A function the plan leaves alone already exists.
-	addedOrAlteredFunctionNames map[string]bool
+	// addedFunctionNames holds the names of the functions the plan creates, including functions
+	// re-created under the same signature: a column default calling one of them is resolved when
+	// the table or column is created, so the table must wait for it. A function the plan leaves
+	// alone, or alters in place, already exists under that signature.
+	addedFunctionNames map[string]bool
 }
 
 func (t *tableSQLVertexGenerator) Add(table schema.Table) ([]Statement, error) {
@@ -1773,7 +1771,7 @@ func buildDependencyVertexId(dep schema.TableDependency, diffType diffType) sqlV
 	return buildRelationKindVertexId(dep.Kind, dep.SchemaQualifiedName, diffType)
 }
 
-func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, _ schema.Table) ([]dependency, error) {
+func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, oldTable schema.Table) ([]dependency, error) {
 	deps := []dependency{
 		mustRun(t.GetSQLVertexId(table, diffTypeAddAlter)).after(t.GetSQLVertexId(table, diffTypeDelete)),
 	}
@@ -1784,10 +1782,23 @@ func (t *tableSQLVertexGenerator) GetAddAlterDependencies(table, _ schema.Table)
 		)
 	}
 	// A column default is resolved when the table or column is created/altered: a function the
-	// default calls must exist first. A function the plan leaves alone already exists.
+	// default calls must exist first. Re-emitting a default that already exists would make an
+	// unchanged table (whose add/alter vertex carries no statements) wait for a function that
+	// reads it, closing a cycle through both no-op vertices.
+	isNewTable := cmp.Equal(oldTable, schema.Table{})
+	oldColumnsByName := buildSchemaObjByNameMap(oldTable.Columns)
 	for _, column := range table.Columns {
+		emitsDefaultOrDefinition := isNewTable
+		if !emitsDefaultOrDefinition {
+			oldColumn, columnExisted := oldColumnsByName[column.GetName()]
+			emitsDefaultOrDefinition = !columnExisted ||
+				(oldColumn.Default != column.Default && column.Default != "")
+		}
+		if !emitsDefaultOrDefinition {
+			continue
+		}
 		for _, function := range column.DefaultDependsOnFunctions {
-			if !t.addedOrAlteredFunctionNames[function.GetName()] {
+			if !t.addedFunctionNames[function.GetName()] {
 				continue
 			}
 			deps = append(deps,

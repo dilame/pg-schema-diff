@@ -426,6 +426,18 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 		`},
 	},
 	{
+		name:         "create table whose check constraint casts to a composite type its columns do not use",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE z_u (id bigint);
+			CREATE TYPE pair AS (u z_u);
+			CREATE TABLE a_holder (
+				x integer,
+				CONSTRAINT pair_is_null CHECK (NULL::pair IS NULL)
+			);
+		`},
+	},
+	{
 		name: "recreate composite type with a field of a new nested composite type while a consumer function exists",
 		oldSchemaDDL: []string{`
 			CREATE TYPE hero_input AS (

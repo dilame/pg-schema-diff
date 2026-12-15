@@ -1235,6 +1235,55 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 		},
 	},
 	{
+		name: "alter a function that reads the table whose column default calls it",
+		// The schema itself needs the ALTER after the function because the table default
+		// and the function's BEGIN ATOMIC body depend on each other at CREATE time, so
+		// plan validation cannot rebuild it from an empty database. The test checks the
+		// plan's ordering of the function's create and the table's statements.
+		planOpts: []diff.PlanOpt{diff.WithDoNotValidatePlan()},
+		oldSchemaDDL: []string{`
+			CREATE TABLE items (id bigint, sort_order integer);
+			CREATE FUNCTION next_sort_order() RETURNS integer
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT COALESCE(max(sort_order), 0) + 1 FROM items;
+				END;
+			ALTER TABLE items ALTER COLUMN sort_order SET DEFAULT next_sort_order();
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE items (id bigint, sort_order integer);
+			CREATE FUNCTION next_sort_order() RETURNS integer
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT COALESCE(max(sort_order), 0) + 2 FROM items;
+				END;
+			ALTER TABLE items ALTER COLUMN sort_order SET DEFAULT next_sort_order();
+		`},
+	},
+	{
+		name:            "empty plan for a table whose column default calls a function that reads the table",
+		expectEmptyPlan: true,
+		planOpts:        []diff.PlanOpt{diff.WithDoNotValidatePlan()},
+		oldSchemaDDL: []string{`
+			CREATE TABLE items (id bigint, sort_order integer);
+			CREATE FUNCTION next_sort_order() RETURNS integer
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT COALESCE(max(sort_order), 0) + 1 FROM items;
+				END;
+			ALTER TABLE items ALTER COLUMN sort_order SET DEFAULT next_sort_order();
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE items (id bigint, sort_order integer);
+			CREATE FUNCTION next_sort_order() RETURNS integer
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT COALESCE(max(sort_order), 0) + 1 FROM items;
+				END;
+			ALTER TABLE items ALTER COLUMN sort_order SET DEFAULT next_sort_order();
+		`},
+	},
+	{
 		name:         "a function whose body declares a variable of a type that exists nowhere fails validation",
 		oldSchemaDDL: nil,
 		newSchemaDDL: []string{
