@@ -417,6 +417,42 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeDeletesData,
 		},
 	},
+	{
+		name:         "create table whose column uses a composite type created in the same plan",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TYPE pair AS (a int, b text);
+			CREATE TABLE holder (id int, p pair);
+		`},
+	},
+	{
+		name: "recreate composite type with a field of a new nested composite type while a consumer function exists",
+		oldSchemaDDL: []string{`
+			CREATE TYPE hero_input AS (
+				extent_left double precision,
+				silhouette_mirror_symmetry double precision,
+				is_bottom_cut_flat boolean
+			);
+			CREATE FUNCTION use_hero(p hero_input) RETURNS double precision
+				LANGUAGE sql AS 'SELECT 1.0';
+			CREATE FUNCTION unrelated() RETURNS integer
+				LANGUAGE sql AS 'SELECT 1';
+		`},
+		newSchemaDDL: []string{`
+			CREATE TYPE inner_input AS (value boolean);
+			CREATE TYPE silhouette_input AS (nested inner_input, label text);
+			CREATE TYPE hero_input AS (
+				extent_left double precision,
+				silhouette silhouette_input
+			);
+			CREATE FUNCTION use_hero(p hero_input) RETURNS boolean
+				LANGUAGE sql AS 'SELECT true';
+			CREATE FUNCTION use_silhouette(p silhouette_input) RETURNS boolean
+				LANGUAGE sql AS 'SELECT true';
+			CREATE FUNCTION unrelated() RETURNS integer
+				LANGUAGE sql AS 'SELECT 1';
+		`},
+	},
 }
 
 func TestCompositeTypeTestCases(t *testing.T) {

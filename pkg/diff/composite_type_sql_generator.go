@@ -20,12 +20,10 @@ import (
 // than silently dropping the change. A future phase can extend Alter to
 // drop+recreate cascade for the function-only-dependents case.
 type compositeTypeSQLVertexGenerator struct {
-	// newSchema and oldSchema are used to set up dependency edges from every
-	// table/function/procedure/trigger that may reference a composite type to
-	// the type's add/delete vertices. We do not parse signatures to know
-	// which functions actually reference a given composite — instead we
-	// take a blanket approach and let topo-sort untangle it. This matches
-	// how procedureSQLVertexGenerator handles its own untrackable deps.
+	// newSchema and oldSchema are used to set up dependency edges between a
+	// composite type's add/delete vertices and the tables, functions and
+	// procedures that use it, from the composite-type dependencies recorded
+	// on each object.
 	newSchema schema.Schema
 	oldSchema schema.Schema
 
@@ -202,14 +200,18 @@ func dependsOnAnyRecreatedType(deps []schema.SchemaQualifiedName, recreated map[
 }
 
 // consumerDepsForAddAlter returns dependency edges that force the
-// composite type's CREATE to run before any consumer's CREATE/ALTER in
+// composite type's CREATE to run before every consumer's CREATE/ALTER in
 // the new schema, and after every relation whose row type one of its
 // attributes uses.
 func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.CompositeType) []dependency {
 	addVertexId := buildCompositeTypeVertexId(ct.SchemaQualifiedName, diffTypeAddAlter)
+	ctName := ct.GetName()
 
 	var deps []dependency
 	for _, t := range c.newSchema.Tables {
+		if !consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
+			continue
+		}
 		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
 			// The table's row type does not exist until the table is created; the edge
 			// below orders the type after the table instead of before it.
@@ -221,9 +223,15 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 		deps = append(deps, mustRun(addVertexId).after(buildRelationVertexId(relation, diffTypeAddAlter)))
 	}
 	for _, f := range c.newSchema.Functions {
+		if !consumerStillDependsOnType(f.DependsOnCompositeTypes, ctName) {
+			continue
+		}
 		deps = append(deps, mustRun(addVertexId).before(buildFunctionVertexId(f.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	for _, p := range c.newSchema.Procedures {
+		if !consumerStillDependsOnType(p.DependsOnCompositeTypes, ctName) {
+			continue
+		}
 		deps = append(deps, mustRun(addVertexId).before(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	return deps
@@ -249,9 +257,9 @@ func (c *compositeTypeSQLVertexGenerator) compositeTypeDepsForAddAlter(ct schema
 }
 
 // consumerDepsForDelete returns dependency edges that force the
-// composite type's DROP to run after every consumer in the old schema is
-// dropped or (in the case of a pure delete) altered to no longer reference
-// the type.
+// composite type's DROP to run after every consumer in the old schema that
+// depended on it is dropped or (when the same consumer is altered in place)
+// altered to no longer reference the type.
 //
 // When a consumer (function/procedure) STILL references this type in the
 // new schema — i.e. the type is being recreated because its attributes
@@ -262,9 +270,11 @@ func (c *compositeTypeSQLVertexGenerator) compositeTypeDepsForAddAlter(ct schema
 //
 //	consumerDelete < typeDelete < typeAdd < consumerAddAlter
 //
-// Tables are unconditional because we explicitly refuse type-recreation
-// when a table column depends on the type (see buildSchemaDiff), so the
-// recreation edge case never arises for tables.
+// Only consumers that actually referenced the type get an edge: a consumer
+// that never referenced it would otherwise combine with the type's ADD->consumer
+// edge into a cycle. Tables are refused recreation when a column depends on
+// the type (see buildSchemaDiff), so their add/alter edge only serves a table
+// that stops using a type being dropped.
 func (c *compositeTypeSQLVertexGenerator) consumerDepsForDelete(ct schema.CompositeType) []dependency {
 	deleteVertexId := buildCompositeTypeVertexId(ct.SchemaQualifiedName, diffTypeDelete)
 	ctName := ct.GetName()
@@ -280,28 +290,34 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForDelete(ct schema.Compos
 
 	var deps []dependency
 	for _, t := range c.oldSchema.Tables {
-		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
-			// The type must be dropped before the table whose row type its attributes use.
-			deps = append(deps, mustRun(deleteVertexId).before(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
-		} else {
-			deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
+		if !consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
+			continue
 		}
+		deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeDelete)))
 		deps = append(deps, mustRun(deleteVertexId).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	for _, relation := range ct.DependsOnRelations {
 		deps = append(deps, mustRun(deleteVertexId).before(buildRelationVertexId(relation, diffTypeDelete)))
 	}
 	for _, f := range c.oldSchema.Functions {
+		if !consumerStillDependsOnType(f.DependsOnCompositeTypes, ctName) {
+			continue
+		}
 		deps = append(deps, mustRun(deleteVertexId).after(buildFunctionVertexId(f.SchemaQualifiedName, diffTypeDelete)))
-		newDeps := newFunctionsByName[f.GetName()].DependsOnCompositeTypes
-		if !consumerStillDependsOnType(newDeps, ctName) && !dependsOnAnyRecreatedType(newDeps, c.recreatedCompositeTypes) {
+		newFunction, hasNewFunction := newFunctionsByName[f.GetName()]
+		newDeps := newFunction.DependsOnCompositeTypes
+		if hasNewFunction && !consumerStillDependsOnType(newDeps, ctName) && !dependsOnAnyRecreatedType(newDeps, c.recreatedCompositeTypes) {
 			deps = append(deps, mustRun(deleteVertexId).after(buildFunctionVertexId(f.SchemaQualifiedName, diffTypeAddAlter)))
 		}
 	}
 	for _, p := range c.oldSchema.Procedures {
+		if !consumerStillDependsOnType(p.DependsOnCompositeTypes, ctName) {
+			continue
+		}
 		deps = append(deps, mustRun(deleteVertexId).after(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeDelete)))
-		newDeps := newProceduresByName[p.GetName()].DependsOnCompositeTypes
-		if !consumerStillDependsOnType(newDeps, ctName) && !dependsOnAnyRecreatedType(newDeps, c.recreatedCompositeTypes) {
+		newProcedure, hasNewProcedure := newProceduresByName[p.GetName()]
+		newDeps := newProcedure.DependsOnCompositeTypes
+		if hasNewProcedure && !consumerStillDependsOnType(newDeps, ctName) && !dependsOnAnyRecreatedType(newDeps, c.recreatedCompositeTypes) {
 			deps = append(deps, mustRun(deleteVertexId).after(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeAddAlter)))
 		}
 	}
