@@ -59,7 +59,10 @@ feature areas on top of it:
 - Schema-qualified object support, table persistence drift, ordering fixes
   (routines after signature relations, a composite type ordered against the
   tables, functions and procedures that use it and the relations whose row
-  types its attributes use, a table after the functions its column defaults
+  types its attributes use — a table uses a type when PostgreSQL records it
+  (`pg_depend`) for one of its columns, constraints, column defaults,
+  generation expressions, indexes, policies or triggers, and no other table is
+  ordered against the type, a table after the functions its column defaults
   call, a policy's drop or change before the drop of a relation its old
   expression reads and its new one does not, columns added to an existing
   table in the target's physical order, except that a generated column is

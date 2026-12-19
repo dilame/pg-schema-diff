@@ -363,6 +363,97 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 		`},
 	},
 	{
+		name:         "create two composite types each with an attribute typed by the row type of its own new table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE posting (id bigint, amount numeric);
+			CREATE TABLE allocation (posting_id bigint, amount numeric);
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE booked_posting AS (posting posting, allocations allocation[]);
+			CREATE TYPE artwork_write_outcome AS (artwork artwork, reason text);
+			CREATE FUNCTION book(p_amount numeric) RETURNS booked_posting
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT ROW (ROW (1, p_amount)::posting, ARRAY []::allocation[])::booked_posting;
+				END;
+			CREATE FUNCTION amount_outside(p booked_posting) RETURNS numeric
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT (p.posting).amount;
+				END;
+		`},
+	},
+	{
+		name:         "create a table whose check names a composite type created after another table, while another type uses the table's row type",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE y (id bigint);
+			CREATE TYPE flag AS (yy y, v int);
+			CREATE TABLE x (id bigint, CHECK ((NULL::flag) IS NULL));
+			CREATE TYPE x_wrap AS (xx x, yy y);
+		`},
+	},
+	{
+		name:         "create a table whose column default names a composite type created after another table, while another type uses the table's row type",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE y (id bigint);
+			CREATE TYPE flag AS (yy y, v int);
+			CREATE TABLE x (id bigint, ok boolean DEFAULT ((NULL::flag) IS NULL));
+			CREATE TYPE x_wrap AS (xx x, yy y);
+		`},
+	},
+	{
+		name:         "create a table whose index and policy name a composite type created after another table, while another type uses the table's row type",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE y (id bigint);
+			CREATE TYPE flag AS (yy y, v int);
+			CREATE TABLE x (id bigint);
+			CREATE INDEX x_flag_idx ON x ((id > 0 OR (NULL::flag) IS NULL));
+			ALTER TABLE x ENABLE ROW LEVEL SECURITY;
+			CREATE POLICY x_flag_policy ON x USING ((NULL::flag) IS NULL);
+			CREATE TYPE x_wrap AS (xx x, yy y);
+		`},
+	},
+	{
+		name: "add a check naming a new composite type to an existing table whose row type another type uses",
+		oldSchemaDDL: []string{`
+			CREATE TABLE y (id bigint);
+			CREATE TABLE x (id bigint);
+			CREATE TYPE x_wrap AS (xx x, yy y);
+		`},
+		newSchemaDDL: []string{`
+			CREATE TABLE y (id bigint);
+			CREATE TYPE flag AS (yy y, v int);
+			CREATE TABLE x (id bigint, CHECK ((NULL::flag) IS NULL));
+			CREATE TYPE x_wrap AS (xx x, yy y);
+		`},
+	},
+	{
+		name:         "create composite type with attribute typed by the row type of a new view that reads a new table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE t (id bigint);
+			CREATE VIEW v AS SELECT id FROM t;
+			CREATE TYPE w AS (vv v);
+		`},
+	},
+	{
+		name:         "create composite type over the row type of a new table whose column default calls a function reading another new table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE t (id bigint);
+			CREATE FUNCTION next_id() RETURNS bigint
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT coalesce(max(id), 0) + 1 FROM t;
+				END;
+			CREATE TABLE x (id bigint DEFAULT next_id());
+			CREATE TYPE w AS (xx x);
+		`},
+	},
+	{
 		name: "create composite type with attribute typed by the row type of an existing table",
 		oldSchemaDDL: []string{`
 			CREATE TABLE artwork (id bigint, title text);
