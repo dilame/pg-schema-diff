@@ -61,10 +61,10 @@ func (c *compositeTypeSQLVertexGenerator) Add(ct schema.CompositeType) (partialS
 	}
 	stmts = append(stmts, privilegeStmts...)
 
-	// The type must exist before any consumer (table/function/procedure/trigger)
-	// is added or altered, except a relation whose row type one of its attributes
-	// uses: that relation must exist first. We add the dependencies from every
-	// consumer in the new schema; the topo sort will pick the correct order.
+	// The type must exist before every table, function and procedure that PostgreSQL
+	// records as depending on it is added or altered, and after every relation whose row
+	// type one of its attributes uses. We add the dependencies from every consumer in the
+	// new schema; the topo sort will pick the correct order.
 	deps := c.consumerDepsForAddAlter(ct)
 	deps = append(deps, c.compositeTypeDepsForAddAlter(ct)...)
 	// Run after re-create (if recreated). Mirrors the view/mview pattern.
@@ -200,32 +200,18 @@ func dependsOnAnyRecreatedType(deps []schema.SchemaQualifiedName, recreated map[
 }
 
 // consumerDepsForAddAlter returns dependency edges that force the
-// composite type's CREATE to run before every consumer's CREATE/ALTER in
-// the new schema, and after every relation whose row type one of its
-// attributes uses.
+// composite type's CREATE to run before the CREATE/ALTER of every table,
+// function and procedure of the new schema that depends on it, and after
+// every relation whose row type one of its attributes uses. Only recorded
+// dependencies give an edge: an edge the catalog does not have can close a
+// cycle the catalog does not have.
 func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.CompositeType) []dependency {
 	addVertexId := buildCompositeTypeVertexId(ct.SchemaQualifiedName, diffTypeAddAlter)
 	ctName := ct.GetName()
 
 	var deps []dependency
 	for _, t := range c.newSchema.Tables {
-		// Every table waits for the type, not only a table with a column of it: the table's own
-		// statements include its check constraints and column defaults, and its policies and
-		// indexes are ordered after it, so any of them can name the type without a column doing
-		// so. The delete side only waits for recorded consumers, so this edge closes no cycle.
-		if compositeTypeDependsOnRelation(ct, t.SchemaQualifiedName) {
-			// The table's row type does not exist until the table is created; the edge
-			// below orders the type after the table instead of before it.
-			continue
-		}
-		if c.isRowTypeOfAnotherCompositeType(ct, t.SchemaQualifiedName) &&
-			!consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
-			// Another composite type is ordered after this table, because one of its
-			// attributes uses the table's row type. Ordering this type before the table as
-			// well closes a cycle as soon as this type also uses the row type of a table
-			// the other type waits for (type A before table B, table B before type B, type
-			// B before table A, table A before type A), although the catalog has none. The
-			// edge stays for a table with a column of this type, which needs it.
+		if !consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
 			continue
 		}
 		deps = append(deps, mustRun(addVertexId).before(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
@@ -246,29 +232,6 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 		deps = append(deps, mustRun(addVertexId).before(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	return deps
-}
-
-// isRowTypeOfAnotherCompositeType reports whether a composite type of the new
-// schema other than ct has an attribute typed by the row type of the relation.
-func (c *compositeTypeSQLVertexGenerator) isRowTypeOfAnotherCompositeType(ct schema.CompositeType, relationName schema.SchemaQualifiedName) bool {
-	for _, other := range c.newSchema.CompositeTypes {
-		if other.GetName() == ct.GetName() {
-			continue
-		}
-		if compositeTypeDependsOnRelation(other, relationName) {
-			return true
-		}
-	}
-	return false
-}
-
-func compositeTypeDependsOnRelation(ct schema.CompositeType, relationName schema.SchemaQualifiedName) bool {
-	for _, relation := range ct.DependsOnRelations {
-		if relation.GetName() == relationName.GetName() {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *compositeTypeSQLVertexGenerator) compositeTypeDepsForAddAlter(ct schema.CompositeType) []dependency {

@@ -471,10 +471,12 @@ type Table struct {
 	// DependsOnDomains is the list of domains used as the type of at least one of the
 	// table's columns. The table must be created/altered after those domains exist.
 	DependsOnDomains []SchemaQualifiedName
-	// DependsOnCompositeTypes is the list of user-defined composite types used as the
-	// type of at least one of the table's columns, including references through array
-	// types. The table must be created/altered after those types exist and a type must
-	// be dropped after the table stops using it.
+	// DependsOnCompositeTypes is the list of user-defined composite types PostgreSQL
+	// records the table as depending on (pg_depend): through a column's type, including
+	// through an array type, and through what its constraints, column defaults and
+	// generation expressions, indexes, policies and triggers name. The table must be
+	// created/altered after those types exist and a type must be dropped after the table
+	// stops using it.
 	DependsOnCompositeTypes []SchemaQualifiedName
 }
 

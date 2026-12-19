@@ -522,12 +522,67 @@ WHERE
 -- Returns the composite types (typtype = 'c') that the given object depends on.
 -- This includes dependencies through PostgreSQL's automatically-created array
 -- type for a composite type, e.g. `some_type[]`.
+-- For a relation (`pg_class`) it also returns the types its check and other
+-- constraints, column defaults and generation expressions, indexes, policies
+-- and triggers depend on: a plan creates these with the relation or after it,
+-- so the relation waits for every type they name.
 -- Used to drive cascading drop+recreate of functions and procedures when the
--- attribute list of a composite type changes.
+-- attribute list of a composite type changes, and to order a composite type
+-- before the tables and routines that use it.
+WITH dependent_object AS (
+    SELECT
+        sqlc.arg(system_catalog)::REGCLASS AS classid,
+        sqlc.arg(object_id)::OID AS objid
+    UNION ALL
+    SELECT
+        'pg_constraint'::REGCLASS AS classid,
+        pg_constraint.oid AS objid
+    FROM pg_catalog.pg_constraint AS pg_constraint
+    WHERE
+        sqlc.arg(system_catalog)::REGCLASS = 'pg_class'::REGCLASS
+        AND pg_constraint.conrelid = sqlc.arg(object_id)::OID
+    UNION ALL
+    SELECT
+        'pg_attrdef'::REGCLASS AS classid,
+        pg_attrdef.oid AS objid
+    FROM pg_catalog.pg_attrdef AS pg_attrdef
+    WHERE
+        sqlc.arg(system_catalog)::REGCLASS = 'pg_class'::REGCLASS
+        AND pg_attrdef.adrelid = sqlc.arg(object_id)::OID
+    UNION ALL
+    SELECT
+        'pg_class'::REGCLASS AS classid,
+        pg_index.indexrelid AS objid
+    FROM pg_catalog.pg_index AS pg_index
+    WHERE
+        sqlc.arg(system_catalog)::REGCLASS = 'pg_class'::REGCLASS
+        AND pg_index.indrelid = sqlc.arg(object_id)::OID
+    UNION ALL
+    SELECT
+        'pg_policy'::REGCLASS AS classid,
+        pg_policy.oid AS objid
+    FROM pg_catalog.pg_policy AS pg_policy
+    WHERE
+        sqlc.arg(system_catalog)::REGCLASS = 'pg_class'::REGCLASS
+        AND pg_policy.polrelid = sqlc.arg(object_id)::OID
+    UNION ALL
+    SELECT
+        'pg_trigger'::REGCLASS AS classid,
+        pg_trigger.oid AS objid
+    FROM pg_catalog.pg_trigger AS pg_trigger
+    WHERE
+        sqlc.arg(system_catalog)::REGCLASS = 'pg_class'::REGCLASS
+        AND pg_trigger.tgrelid = sqlc.arg(object_id)::OID
+)
+
 SELECT DISTINCT
     pg_type.typname::TEXT AS type_name,
     type_namespace.nspname::TEXT AS type_schema_name
-FROM pg_catalog.pg_depend AS depend
+FROM dependent_object
+INNER JOIN pg_catalog.pg_depend AS depend
+    ON
+        dependent_object.classid = depend.classid
+        AND dependent_object.objid = depend.objid
 INNER JOIN pg_catalog.pg_type AS referenced_type
     ON
         depend.refclassid = 'pg_type'::REGCLASS
@@ -544,10 +599,7 @@ INNER JOIN
     ON pg_type.typnamespace = type_namespace.oid
 INNER JOIN pg_catalog.pg_class AS rel
     ON pg_type.typrelid = rel.oid AND rel.relkind = 'c'
-WHERE
-    depend.classid = sqlc.arg(system_catalog)::REGCLASS
-    AND depend.objid = sqlc.arg(object_id)
-    AND depend.deptype = 'n';
+WHERE depend.deptype = 'n';
 
 -- name: GetCompositeTypeTableConsumers :many
 -- Returns the tables (relkind in r,p) whose columns are typed by the given
