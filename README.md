@@ -65,7 +65,13 @@ feature areas on top of it:
   table in the target's physical order, except that a generated column is
   added after the columns it reads). Known limit: a changed policy that still
   reads a relation the plan drops and re-creates is not ordered against that
-  relation, so such a plan fails validation at the relation's `DROP`
+  relation, so such a plan fails validation at the relation's `DROP`. Known
+  limit: a composite type is created before every table except a table whose
+  row type a composite type uses, which waits for it only when one of its
+  columns has the type; a check, default or policy of such a table that names
+  the type without a column of it is not ordered after the type (ordering
+  every table after every type closes a cycle as soon as two composite types
+  each use another table's row type)
 - Policies ordered by what they name, and nothing ordered by a policy. A
   table's policies are written by one vertex per table, after the table's own
   statements and after every function and relation their expressions name; no

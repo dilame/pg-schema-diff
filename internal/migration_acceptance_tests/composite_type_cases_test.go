@@ -363,6 +363,27 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 		`},
 	},
 	{
+		name:         "create two composite types each with an attribute typed by the row type of its own new table",
+		oldSchemaDDL: []string{},
+		newSchemaDDL: []string{`
+			CREATE TABLE posting (id bigint, amount numeric);
+			CREATE TABLE allocation (posting_id bigint, amount numeric);
+			CREATE TABLE artwork (id bigint, title text);
+			CREATE TYPE booked_posting AS (posting posting, allocations allocation[]);
+			CREATE TYPE artwork_write_outcome AS (artwork artwork, reason text);
+			CREATE FUNCTION book(p_amount numeric) RETURNS booked_posting
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT ROW (ROW (1, p_amount)::posting, ARRAY []::allocation[])::booked_posting;
+				END;
+			CREATE FUNCTION amount_outside(p booked_posting) RETURNS numeric
+				LANGUAGE sql
+				BEGIN ATOMIC
+					SELECT (p.posting).amount;
+				END;
+		`},
+	},
+	{
 		name: "create composite type with attribute typed by the row type of an existing table",
 		oldSchemaDDL: []string{`
 			CREATE TABLE artwork (id bigint, title text);

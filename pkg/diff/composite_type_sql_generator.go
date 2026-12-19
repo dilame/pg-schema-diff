@@ -218,6 +218,16 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 			// below orders the type after the table instead of before it.
 			continue
 		}
+		if c.isRowTypeOfAnotherCompositeType(ct, t.SchemaQualifiedName) &&
+			!consumerStillDependsOnType(t.DependsOnCompositeTypes, ctName) {
+			// Another composite type is ordered after this table, because one of its
+			// attributes uses the table's row type. Ordering this type before the table as
+			// well closes a cycle as soon as this type also uses the row type of a table
+			// the other type waits for (type A before table B, table B before type B, type
+			// B before table A, table A before type A), although the catalog has none. The
+			// edge stays for a table with a column of this type, which needs it.
+			continue
+		}
 		deps = append(deps, mustRun(addVertexId).before(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	for _, relation := range ct.DependsOnRelations {
@@ -236,6 +246,20 @@ func (c *compositeTypeSQLVertexGenerator) consumerDepsForAddAlter(ct schema.Comp
 		deps = append(deps, mustRun(addVertexId).before(buildProcedureVertexId(p.SchemaQualifiedName, diffTypeAddAlter)))
 	}
 	return deps
+}
+
+// isRowTypeOfAnotherCompositeType reports whether a composite type of the new
+// schema other than ct has an attribute typed by the row type of the relation.
+func (c *compositeTypeSQLVertexGenerator) isRowTypeOfAnotherCompositeType(ct schema.CompositeType, relationName schema.SchemaQualifiedName) bool {
+	for _, other := range c.newSchema.CompositeTypes {
+		if other.GetName() == ct.GetName() {
+			continue
+		}
+		if compositeTypeDependsOnRelation(other, relationName) {
+			return true
+		}
+	}
+	return false
 }
 
 func compositeTypeDependsOnRelation(ct schema.CompositeType, relationName schema.SchemaQualifiedName) bool {
