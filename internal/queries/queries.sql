@@ -462,6 +462,10 @@ SELECT
     proc_namespace.nspname::TEXT AS func_schema_name,
     owner_role.rolname::TEXT AS owner, -- noqa: RF04
     proc_lang.lanname::TEXT AS func_lang,
+    -- Only trailing input parameters can have defaults, so a smaller count
+    -- means a parameter lost its default, which a `CREATE OR REPLACE` refuses
+    -- (42P13).
+    pg_proc.pronargdefaults AS func_parameter_default_count,
     COALESCE(
         pg_catalog.pg_get_function_result(pg_proc.oid), ''
     )::TEXT AS func_result,
@@ -492,9 +496,6 @@ SELECT
     pg_catalog.pg_get_function_identity_arguments(
         pg_proc.oid
     ) AS func_identity_arguments,
-    -- Only trailing input parameters can have defaults, so a smaller count means
-    -- one lost its default, which a `CREATE OR REPLACE` refuses (42P13).
-    pg_proc.pronargdefaults AS func_parameter_default_count,
     pg_catalog.pg_get_functiondef(pg_proc.oid) AS func_def
 FROM pg_catalog.pg_proc
 INNER JOIN

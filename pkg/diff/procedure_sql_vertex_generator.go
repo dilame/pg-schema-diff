@@ -189,22 +189,6 @@ func (p procedureSQLVertexGenerator) Alter(d procedureDiff) (partialSQLGraph, er
 	return concatPartialGraphs(partialGraph, privilegesPartialGraph), nil
 }
 
-// orderProcedureDropsBeforeProcedureCreates makes the drop of a procedure the plan re-creates run
-// before its create: the create is a `CREATE OR REPLACE`, which PostgreSQL would apply to the
-// procedure that is still there.
-func orderProcedureDropsBeforeProcedureCreates(graph partialSQLGraph, diffs listDiff[schema.Procedure, procedureDiff]) partialSQLGraph {
-	deleted := buildSchemaObjByNameMap(diffs.deletes)
-	for _, added := range diffs.adds {
-		if _, recreated := deleted[added.GetName()]; !recreated {
-			continue
-		}
-		graph.dependencies = append(graph.dependencies,
-			mustRun(buildProcedureVertexId(added.SchemaQualifiedName, diffTypeDelete)).
-				before(buildProcedureVertexId(added.SchemaQualifiedName, diffTypeAddAlter)))
-	}
-	return graph
-}
-
 func buildProcedureVertexId(name schema.SchemaQualifiedName, diffType diffType) sqlVertexId {
 	return buildSchemaObjVertexId("procedure", name.GetFQEscapedName(), diffType)
 }

@@ -423,20 +423,12 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 				listDiff[schema.Privilege, privilegeDiff]{},
 			}, true, nil
 		}
-		// The identity arguments do not include the result type, so two functions
-		// that differ only in their result are matched as one alterable object
-		// here. `CREATE OR REPLACE` cannot change a function's result type
-		// (PostgreSQL raises SQLSTATE 42P13), so such a change has to be a
-		// drop-and-recreate of the same signature.
-		if old.ResultType != new.ResultType {
-			return functionDiff{
-				oldAndNew[schema.Function]{old: old, new: new},
-				listDiff[schema.Privilege, privilegeDiff]{},
-			}, true, nil
-		}
-		// Nor do the identity arguments include the parameters' defaults, and `CREATE OR REPLACE`
-		// cannot remove one (SQLSTATE 42P13 as well).
-		if new.ParameterDefaultCount < old.ParameterDefaultCount {
+		// The identity arguments include neither the result type nor the parameters'
+		// defaults, so two functions that differ only in these are matched as one
+		// alterable object here. `CREATE OR REPLACE` can neither change a function's
+		// result type nor remove a parameter's default (PostgreSQL raises SQLSTATE
+		// 42P13), so such a change has to be a drop-and-recreate of the same signature.
+		if old.ResultType != new.ResultType || new.ParameterDefaultCount < old.ParameterDefaultCount {
 			return functionDiff{
 				oldAndNew[schema.Function]{old: old, new: new},
 				listDiff[schema.Privilege, privilegeDiff]{},
@@ -469,13 +461,6 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 	procedureDiffs, err := diffLists(old.Procedures, new.Procedures, func(old, new schema.Procedure, _, _ int) (procedureDiff, bool, error) {
 		if dependsOnAnyRecreatedType(new.DependsOnCompositeTypes, compositeTypesBeingRecreated) ||
 			dependsOnAnyRecreatedDomain(new.DependsOnDomains, domainsBeingRecreated) {
-			return procedureDiff{
-				oldAndNew[schema.Procedure]{old: old, new: new},
-				listDiff[schema.Privilege, privilegeDiff]{},
-			}, true, nil
-		}
-		// `CREATE OR REPLACE` cannot remove a parameter's default (SQLSTATE 42P13).
-		if new.ParameterDefaultCount < old.ParameterDefaultCount {
 			return procedureDiff{
 				oldAndNew[schema.Procedure]{old: old, new: new},
 				listDiff[schema.Privilege, privilegeDiff]{},
@@ -532,7 +517,7 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 	// dropped set, and a policy or a column default that calls one of them has to be detached
 	// and restored like for any other dropped function.
 	droppedFunctions := droppedFunctionNames(functionDiffs)
-	if err := refuseUnrebindableFunctionDependents(tableDiffs, old.Indexes, droppedFunctions); err != nil {
+	if err := refuseUnrebindableFunctionDependents(tableDiffs, domainDiffs, old.Indexes, droppedFunctions); err != nil {
 		return schemaDiff{}, false, err
 	}
 	tableDiffs, functionDependentsRebinds := detachFunctionDependents(tableDiffs, droppedFunctions)
@@ -988,7 +973,6 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving procedure diff: %w", err)
 	}
-	proceduresPartialGraph = orderProcedureDropsBeforeProcedureCreates(proceduresPartialGraph, diff.proceduresDiffs)
 	partialGraph = concatPartialGraphs(partialGraph, proceduresPartialGraph)
 
 	triggerGenerator := newTriggerSqlVertexGenerator(functionsInNewSchemaByName)

@@ -585,8 +585,9 @@ type (
 		Identity *ColumnIdentity
 		// Description is the comment attached to the column (pg_description). Empty means no comment.
 		Description string
-		// DefaultDependsOnFunctions is the list of functions the column's default calls. PostgreSQL
-		// refuses to drop such a function while the default exists.
+		// DefaultDependsOnFunctions is the list of functions the column's default, or a generated
+		// column's generation expression, calls. PostgreSQL refuses to drop such a function while
+		// the default or the generated column exists.
 		DefaultDependsOnFunctions []SchemaQualifiedName
 	}
 )
@@ -831,7 +832,7 @@ type Function struct {
 	// (pg_proc.pronargdefaults). Only the last parameters can have one, so a smaller
 	// count for the same signature means a parameter lost its default.
 	// `CREATE OR REPLACE` can add a default and change its value but cannot remove it,
-	// so the routine then has to be dropped and re-created rather than replaced.
+	// so the function then has to be dropped and re-created rather than replaced.
 	ParameterDefaultCount int
 	DependsOnFunctions    []SchemaQualifiedName
 	// DependsOnCompositeTypes is the list of user-defined composite types referenced
@@ -863,8 +864,6 @@ type Procedure struct {
 	// the procedure, as returned by `pg_get_functiondef` with every nested OR and AND
 	// kept nested (keepNestedChains). It is a CREATE OR REPLACE statement.
 	Def string
-	// ParameterDefaultCount — see Function.ParameterDefaultCount.
-	ParameterDefaultCount int
 	// DependsOnCompositeTypes — see Function.DependsOnCompositeTypes.
 	DependsOnCompositeTypes []SchemaQualifiedName
 	// Description is the comment attached to the procedure (pg_description). Empty means no comment.
@@ -2413,7 +2412,6 @@ func (s *schemaFetcher) fetchProcedures(ctx context.Context) ([]Procedure, error
 			SchemaQualifiedName:     BuildProcName(rawProcedure.FuncName, rawProcedure.FuncIdentityArguments, rawProcedure.FuncSchemaName),
 			Owner:                   rawProcedure.Owner,
 			Def:                     keepNestedChains(rawProcedure.FuncDef),
-			ParameterDefaultCount:   int(rawProcedure.FuncParameterDefaultCount),
 			Description:             rawProcedure.Description,
 			DependsOnCompositeTypes: dependsOnTypes,
 			DependsOnDomains:        dependsOnDomains,
