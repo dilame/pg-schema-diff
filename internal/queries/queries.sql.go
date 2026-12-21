@@ -261,13 +261,24 @@ SELECT
             pg_catalog.pg_namespace AS proc_namespace
             ON proc_relation.pronamespace = proc_namespace.oid
         WHERE
-            depend.classid = 'pg_attrdef'::REGCLASS
-            AND depend.objid = d.oid
-            AND depend.deptype = 'n'
+            (
+                depend.classid = 'pg_attrdef'::REGCLASS
+                AND depend.objid = d.oid
+                AND depend.deptype = 'n'
+            )
+            OR (
+                depend.classid = 'pg_class'::REGCLASS
+                AND depend.objid = a.attrelid
+                AND depend.objsubid = a.attnum
+            )
     )::TEXT [] AS default_depends_on_functions,
-    -- The functions the column's default calls, as JSON objects of schema, name
-    -- and identity arguments. PostgreSQL refuses to drop such a function while
-    -- the default exists.
+    -- The functions the column's default or generation expression calls, as
+    -- JSON objects of schema, name and identity arguments. PostgreSQL 14
+    -- records the calls of a generation expression as automatic
+    -- dependencies of the column itself, so dropping such a function
+    -- silently drops the column; later versions record them on its
+    -- pg_attrdef row and refuse the drop, as every version does for a
+    -- default. Both are read.
     ARRAY(
         SELECT ref_attr.attname::TEXT
         FROM pg_catalog.pg_attribute AS ref_attr
