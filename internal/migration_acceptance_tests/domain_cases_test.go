@@ -652,6 +652,48 @@ var domainAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
 		},
 	},
+	{
+		name: "refuse to re-create a domain check constraint around a function that loses a parameter default",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_above(p INT, threshold INT DEFAULT 0) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT p > threshold $$;
+
+            CREATE DOMAIN positive_int AS INT CONSTRAINT positive_int_check CHECK (is_above(VALUE));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_above(p INT, threshold INT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT p > threshold $$;
+
+            CREATE DOMAIN positive_int AS INT CONSTRAINT positive_int_check CHECK (is_above(VALUE, 0));
+			`,
+		},
+		// Re-adding the constraint would validate every column of the domain, so the plan names the
+		// function and the domain instead.
+		expectedPlanErrorIs:       diff.ErrNotImplemented,
+		expectedPlanErrorContains: "domain \"public\".\"positive_int\"",
+	},
+	{
+		name: "Drop a domain check constraint together with the function it calls",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p INT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT p > 0 $$;
+
+            CREATE DOMAIN positive_int AS INT CONSTRAINT positive_int_check CHECK (is_positive(VALUE));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE DOMAIN positive_int AS INT;
+			`,
+		},
+	},
 }
 
 func TestDomainTestCases(t *testing.T) {

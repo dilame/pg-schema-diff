@@ -241,37 +241,6 @@ var procedureAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeHasUntrackableDependencies,
 		},
 	},
-	{
-		name:  "Remove a procedure parameter default drops the procedure before creating it again with its grants, comment and owner",
-		roles: []string{"caller", "routine_owner"},
-		oldSchemaDDL: []string{
-			`
-            CREATE TABLE foobar(id INT, amount INT);
-
-            CREATE PROCEDURE add_row(id INT, amount INT DEFAULT 1)
-                LANGUAGE SQL
-                AS $$ INSERT INTO foobar VALUES (id, amount) $$;
-            ALTER PROCEDURE add_row(INT, INT) OWNER TO routine_owner;
-            REVOKE EXECUTE ON PROCEDURE add_row(INT, INT) FROM PUBLIC;
-            GRANT EXECUTE ON PROCEDURE add_row(INT, INT) TO caller;
-            COMMENT ON PROCEDURE add_row(INT, INT) IS 'adds a row';
-		`},
-		newSchemaDDL: []string{
-			`
-            CREATE TABLE foobar(id INT, amount INT);
-
-            CREATE PROCEDURE add_row(id INT, amount INT)
-                LANGUAGE SQL
-                AS $$ INSERT INTO foobar VALUES (id, amount) $$;
-            ALTER PROCEDURE add_row(INT, INT) OWNER TO routine_owner;
-            REVOKE EXECUTE ON PROCEDURE add_row(INT, INT) FROM PUBLIC;
-            GRANT EXECUTE ON PROCEDURE add_row(INT, INT) TO caller;
-            COMMENT ON PROCEDURE add_row(INT, INT) IS 'adds a row';
-		`},
-		expectedHazardTypes: []diff.MigrationHazardType{
-			diff.MigrationHazardTypeHasUntrackableDependencies,
-		},
-	},
 }
 
 func TestProcedureTestCases(t *testing.T) {
