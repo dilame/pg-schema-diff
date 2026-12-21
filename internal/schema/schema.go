@@ -826,8 +826,14 @@ type Function struct {
 	// `CREATE OR REPLACE FUNCTION` cannot change it, so a difference here means
 	// the function has to be dropped and re-created rather than replaced. Empty
 	// for procedures, which have no result type.
-	ResultType         string
-	DependsOnFunctions []SchemaQualifiedName
+	ResultType string
+	// ParameterDefaultCount is the number of input parameters that have a default
+	// (pg_proc.pronargdefaults). Only the last parameters can have one, so a smaller
+	// count for the same signature means a parameter lost its default.
+	// `CREATE OR REPLACE` can add a default and change its value but cannot remove it,
+	// so the routine then has to be dropped and re-created rather than replaced.
+	ParameterDefaultCount int
+	DependsOnFunctions    []SchemaQualifiedName
 	// DependsOnCompositeTypes is the list of user-defined composite types referenced
 	// (by argument, return, or body resolution) by this function. When any of those
 	// types' attributes change, this function must be dropped and recreated alongside
@@ -857,6 +863,8 @@ type Procedure struct {
 	// the procedure, as returned by `pg_get_functiondef` with every nested OR and AND
 	// kept nested (keepNestedChains). It is a CREATE OR REPLACE statement.
 	Def string
+	// ParameterDefaultCount — see Function.ParameterDefaultCount.
+	ParameterDefaultCount int
 	// DependsOnCompositeTypes — see Function.DependsOnCompositeTypes.
 	DependsOnCompositeTypes []SchemaQualifiedName
 	// Description is the comment attached to the procedure (pg_description). Empty means no comment.
@@ -2309,6 +2317,7 @@ func (s *schemaFetcher) buildFunction(ctx context.Context, rawFunction queries.G
 		FunctionDef:              keepNestedChains(rawFunction.FuncDef),
 		Language:                 rawFunction.FuncLang,
 		ResultType:               rawFunction.FuncResult,
+		ParameterDefaultCount:    int(rawFunction.FuncParameterDefaultCount),
 		DependsOnFunctions:       dependsOnFunctions,
 		Description:              rawFunction.Description,
 		DependsOnCompositeTypes:  dependsOnTypes,
@@ -2404,6 +2413,7 @@ func (s *schemaFetcher) fetchProcedures(ctx context.Context) ([]Procedure, error
 			SchemaQualifiedName:     BuildProcName(rawProcedure.FuncName, rawProcedure.FuncIdentityArguments, rawProcedure.FuncSchemaName),
 			Owner:                   rawProcedure.Owner,
 			Def:                     keepNestedChains(rawProcedure.FuncDef),
+			ParameterDefaultCount:   int(rawProcedure.FuncParameterDefaultCount),
 			Description:             rawProcedure.Description,
 			DependsOnCompositeTypes: dependsOnTypes,
 			DependsOnDomains:        dependsOnDomains,

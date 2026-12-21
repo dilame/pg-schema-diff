@@ -1860,6 +1860,9 @@ SELECT
     pg_catalog.pg_get_function_identity_arguments(
         pg_proc.oid
     ) AS func_identity_arguments,
+    -- Only trailing input parameters can have defaults, so a smaller count means
+    -- one lost its default, which a ` + "`" + `CREATE OR REPLACE` + "`" + ` refuses (42P13).
+    pg_proc.pronargdefaults AS func_parameter_default_count,
     pg_catalog.pg_get_functiondef(pg_proc.oid) AS func_def
 FROM pg_catalog.pg_proc
 INNER JOIN
@@ -1888,16 +1891,17 @@ WHERE
 `
 
 type GetProcsRow struct {
-	Oid                   interface{}
-	FuncName              string
-	FuncSchemaName        string
-	Owner                 string
-	FuncLang              string
-	FuncResult            string
-	Description           string
-	Privileges            []string
-	FuncIdentityArguments string
-	FuncDef               string
+	Oid                       interface{}
+	FuncName                  string
+	FuncSchemaName            string
+	Owner                     string
+	FuncLang                  string
+	FuncResult                string
+	Description               string
+	Privileges                []string
+	FuncIdentityArguments     string
+	FuncParameterDefaultCount int16
+	FuncDef                   string
 }
 
 func (q *Queries) GetProcs(ctx context.Context, prokind interface{}) ([]GetProcsRow, error) {
@@ -1919,6 +1923,7 @@ func (q *Queries) GetProcs(ctx context.Context, prokind interface{}) ([]GetProcs
 			&i.Description,
 			pq.Array(&i.Privileges),
 			&i.FuncIdentityArguments,
+			&i.FuncParameterDefaultCount,
 			&i.FuncDef,
 		); err != nil {
 			return nil, err

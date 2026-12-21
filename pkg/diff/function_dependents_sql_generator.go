@@ -7,10 +7,10 @@ import (
 	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
-// A function the plan drops — because it is re-created (a changed result type, a re-created type
-// in its signature, a SQL-standard body over an altered column) or because its signature changes —
-// cannot be dropped while anything still depends on it: PostgreSQL refuses the DROP FUNCTION
-// (SQLSTATE 2BP01). Views, materialized views and SQL-standard function bodies that call it are
+// A function the plan drops — because it is re-created (a changed result type, a parameter that
+// lost its default, a re-created type in its signature, a SQL-standard body over an altered
+// column) or because its signature changes — cannot be dropped while anything still depends on it:
+// PostgreSQL refuses the DROP FUNCTION (SQLSTATE 2BP01). Views, materialized views and SQL-standard function bodies that call it are
 // re-created around it as whole objects (see cascadeRecreatedFunctions and
 // cascadeRecreatedRelationViews). The objects below live inside a table, so the table's own
 // statements cannot carry them: those run either before the drop or after the create, never both.

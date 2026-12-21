@@ -194,9 +194,10 @@ func buildFunctionBareNameId(name schema.SchemaQualifiedName) string {
 // orderFunctionDropsBeforeFunctionCreates makes the drop of a function's old
 // signature run before the create of a new one with the same schema and name. A
 // function whose argument list changed is a delete of the old signature and an
-// add of the new one; one whose result type changed is a recreation (see
-// buildSchemaDiff). In both cases PostgreSQL rejects the create while the old
-// signature is still present (SQLSTATE 42P13), so the drop must be ordered first.
+// add of the new one; one whose result type changed, or one of whose parameters
+// lost its default, is a recreation (see buildSchemaDiff). In both cases
+// PostgreSQL rejects the create while the old signature is still present
+// (SQLSTATE 42P13), so the drop must be ordered first.
 func orderFunctionDropsBeforeFunctionCreates(graph partialSQLGraph, diffs listDiff[schema.Function, functionDiff]) partialSQLGraph {
 	deletesByBareName := make(map[string][]schema.Function)
 	for _, deleted := range diffs.deletes {

@@ -434,6 +434,14 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 				listDiff[schema.Privilege, privilegeDiff]{},
 			}, true, nil
 		}
+		// Nor do the identity arguments include the parameters' defaults, and `CREATE OR REPLACE`
+		// cannot remove one (SQLSTATE 42P13 as well).
+		if new.ParameterDefaultCount < old.ParameterDefaultCount {
+			return functionDiff{
+				oldAndNew[schema.Function]{old: old, new: new},
+				listDiff[schema.Privilege, privilegeDiff]{},
+			}, true, nil
+		}
 		// A SQL-standard body (`BEGIN ATOMIC`) resolves the columns it reads at CREATE time and
 		// PostgreSQL refuses to alter or drop such a column while the function exists. Re-create the
 		// function around the change; the delete dependency orders its drop before the column change
@@ -461,6 +469,13 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 	procedureDiffs, err := diffLists(old.Procedures, new.Procedures, func(old, new schema.Procedure, _, _ int) (procedureDiff, bool, error) {
 		if dependsOnAnyRecreatedType(new.DependsOnCompositeTypes, compositeTypesBeingRecreated) ||
 			dependsOnAnyRecreatedDomain(new.DependsOnDomains, domainsBeingRecreated) {
+			return procedureDiff{
+				oldAndNew[schema.Procedure]{old: old, new: new},
+				listDiff[schema.Privilege, privilegeDiff]{},
+			}, true, nil
+		}
+		// `CREATE OR REPLACE` cannot remove a parameter's default (SQLSTATE 42P13).
+		if new.ParameterDefaultCount < old.ParameterDefaultCount {
 			return procedureDiff{
 				oldAndNew[schema.Procedure]{old: old, new: new},
 				listDiff[schema.Privilege, privilegeDiff]{},
@@ -973,6 +988,7 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving procedure diff: %w", err)
 	}
+	proceduresPartialGraph = orderProcedureDropsBeforeProcedureCreates(proceduresPartialGraph, diff.proceduresDiffs)
 	partialGraph = concatPartialGraphs(partialGraph, proceduresPartialGraph)
 
 	triggerGenerator := newTriggerSqlVertexGenerator(functionsInNewSchemaByName)
