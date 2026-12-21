@@ -1348,6 +1348,147 @@ var functionAcceptanceTestCases = []acceptanceTestCase{
 			`,
 		},
 	},
+	{
+		name: "Remove the default of one function parameter drops the function before creating it again",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_step(a INT, step INT DEFAULT 1) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + step $$;
+		`},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_step(a INT, step INT) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + step $$;
+		`},
+		expectedPlanDDL: []string{
+			"DROP FUNCTION \"public\".\"add_step\"(a integer, step integer)",
+			"SET check_function_bodies = off",
+			"CREATE OR REPLACE FUNCTION public.add_step(a integer, step integer)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE\nAS $function$ SELECT a + step $function$\n",
+			"RESET check_function_bodies",
+			"ALTER FUNCTION \"public\".\"add_step\"(a integer, step integer) OWNER TO \"postgres\"",
+		},
+	},
+	{
+		name: "Remove the defaults of some function parameters and keep the last one's",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_steps(a INT DEFAULT 1, b INT DEFAULT 2, c INT DEFAULT 3) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + b + c $$;
+		`},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_steps(a INT, b INT, c INT DEFAULT 3) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + b + c $$;
+		`},
+	},
+	{
+		name:  "Remove a function parameter default keeps the function's grants, comment and owner",
+		roles: []string{"reader", "routine_owner"},
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION scaled(p INT, factor INT DEFAULT 2) RETURNS INT
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN p * factor; END $$;
+            ALTER FUNCTION scaled(INT, INT) OWNER TO routine_owner;
+            REVOKE EXECUTE ON FUNCTION scaled(INT, INT) FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION scaled(INT, INT) TO reader;
+            COMMENT ON FUNCTION scaled(INT, INT) IS 'scales';
+		`},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION scaled(p INT, factor INT) RETURNS INT
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN p * factor; END $$;
+            ALTER FUNCTION scaled(INT, INT) OWNER TO routine_owner;
+            REVOKE EXECUTE ON FUNCTION scaled(INT, INT) FROM PUBLIC;
+            GRANT EXECUTE ON FUNCTION scaled(INT, INT) TO reader;
+            COMMENT ON FUNCTION scaled(INT, INT) IS 'scales';
+		`},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeHasUntrackableDependencies,
+		},
+	},
+	{
+		name:  "Remove a function parameter default re-creates the view, policy, column default and SQL-standard body that call the function",
+		roles: []string{"reader"},
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, label INT);
+
+            CREATE FUNCTION scaled(p INT, factor INT DEFAULT 2) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                RETURN p * factor;
+
+            CREATE FUNCTION scaled_twice(p INT) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                BEGIN ATOMIC
+                    SELECT scaled(p) * 2;
+                END;
+
+            CREATE VIEW foobar_scaled AS
+                SELECT scaled(id) AS id
+                FROM foobar;
+            GRANT SELECT ON foobar_scaled TO reader;
+            COMMENT ON VIEW foobar_scaled IS 'scaled';
+
+            ALTER TABLE foobar ALTER COLUMN label SET DEFAULT scaled(7);
+            ALTER TABLE foobar ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY scaled_only ON foobar FOR SELECT TO reader
+                USING (scaled(id) > 0);
+		`},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, label INT);
+
+            CREATE FUNCTION scaled(p INT, factor INT) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                RETURN p * factor;
+
+            CREATE FUNCTION scaled_twice(p INT) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                BEGIN ATOMIC
+                    SELECT scaled(p, 2) * 2;
+                END;
+
+            CREATE VIEW foobar_scaled AS
+                SELECT scaled(id, 2) AS id
+                FROM foobar;
+            GRANT SELECT ON foobar_scaled TO reader;
+            COMMENT ON VIEW foobar_scaled IS 'scaled';
+
+            ALTER TABLE foobar ALTER COLUMN label SET DEFAULT scaled(7, 2);
+            ALTER TABLE foobar ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY scaled_only ON foobar FOR SELECT TO reader
+                USING (scaled(id, 2) > 0);
+		`},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeAuthzUpdate,
+		},
+	},
+	{
+		name: "Add a function parameter default replaces the function in place",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_steps(a INT, b INT, c INT DEFAULT 3) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + b + c $$;
+		`},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION add_steps(a INT, b INT DEFAULT 2, c INT DEFAULT 4) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT a + b - c $$;
+		`},
+		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
+			"CREATE OR REPLACE FUNCTION public.add_steps(a integer, b integer DEFAULT 2, c integer DEFAULT 4)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE\nAS $function$ SELECT a + b - c $function$\n",
+			"RESET check_function_bodies",
+		},
+	},
 }
 
 func TestFunctionTestCases(t *testing.T) {
