@@ -63,7 +63,10 @@ feature areas on top of it:
   (`pg_depend`) for one of its columns, constraints, column defaults,
   generation expressions, indexes, policies or triggers, and no other table is
   ordered against the type, a table after the functions its column defaults
-  call, a policy's drop or change before the drop of a relation its old
+  call, a domain after the domains its base type and its check constraints
+  name — a check names a domain when PostgreSQL records it for that
+  constraint, as a `::regtype` constant does — and dropped before them, a
+  policy's drop or change before the drop of a relation its old
   expression reads and its new one does not, columns added to an existing
   table in the target's physical order, except that a generated column is
   added after the columns it reads). Known limit: a changed policy that still
