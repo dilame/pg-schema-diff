@@ -430,7 +430,9 @@ type Domain struct {
 	// before them.
 	DependsOnFunctions []SchemaQualifiedName
 	// DependsOnDomains is the list of domains this domain is built on top of (a domain
-	// may have another domain as its base type).
+	// may have another domain as its base type) and the domains its CHECK expressions name
+	// (as a `::regtype` constant). The domain must be created after them and dropped before
+	// them.
 	DependsOnDomains []SchemaQualifiedName
 	// Description is the comment attached to the domain (pg_description). Empty means no comment.
 	Description string
@@ -1687,12 +1689,17 @@ func (s *schemaFetcher) fetchDomains(ctx context.Context, privilegesByName map[s
 			return nil, fmt.Errorf("GetDomainConstraints(%s): %w", rawDomain.Oid, err)
 		}
 
-		// The domain's default expression records its function dependencies against the
-		// pg_type entry, while each CHECK expression records them against its own
-		// pg_constraint entry, so both catalogs must be probed.
+		// The domain's base type and default expression record their dependencies against the
+		// pg_type entry, while each CHECK expression records them against its own pg_constraint
+		// entry (a function it calls, a domain it names as a `::regtype` constant), so both
+		// catalogs must be probed.
 		dependsOnFunctions, err := s.fetchDependsOnFunctions(ctx, "pg_type", rawDomain.Oid)
 		if err != nil {
 			return nil, fmt.Errorf("fetchDependsOnFunctions(%s): %w", rawDomain.Oid, err)
+		}
+		dependsOnDomains, err := s.fetchDependsOnDomains(ctx, "pg_type", rawDomain.Oid)
+		if err != nil {
+			return nil, fmt.Errorf("fetchDependsOnDomains(%s): %w", rawDomain.Oid, err)
 		}
 
 		var constraints []DomainConstraint
@@ -1706,11 +1713,11 @@ func (s *schemaFetcher) fetchDomains(ctx context.Context, privilegesByName map[s
 				return nil, fmt.Errorf("fetchDependsOnFunctions(%s): %w", rawConstraint.Oid, err)
 			}
 			dependsOnFunctions = append(dependsOnFunctions, constraintDeps...)
-		}
-
-		dependsOnDomains, err := s.fetchDependsOnDomains(ctx, "pg_type", rawDomain.Oid)
-		if err != nil {
-			return nil, fmt.Errorf("fetchDependsOnDomains(%s): %w", rawDomain.Oid, err)
+			constraintDomainDeps, err := s.fetchDependsOnDomains(ctx, "pg_constraint", rawConstraint.Oid)
+			if err != nil {
+				return nil, fmt.Errorf("fetchDependsOnDomains(%s): %w", rawConstraint.Oid, err)
+			}
+			dependsOnDomains = append(dependsOnDomains, constraintDomainDeps...)
 		}
 
 		collation := SchemaQualifiedName{}
@@ -1732,7 +1739,7 @@ func (s *schemaFetcher) fetchDomains(ctx context.Context, privilegesByName map[s
 			Collation:          collation,
 			Constraints:        constraints,
 			DependsOnFunctions: dedupeSchemaQualifiedNames(dependsOnFunctions),
-			DependsOnDomains:   dependsOnDomains,
+			DependsOnDomains:   dedupeSchemaQualifiedNames(dependsOnDomains),
 			Description:        rawDomain.Description,
 			Privileges: privilegesByName[buildNameFromUnescaped(
 				rawDomain.DomainName, rawDomain.DomainSchemaName).GetFQEscapedName()],

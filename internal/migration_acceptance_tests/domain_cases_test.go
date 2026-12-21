@@ -594,6 +594,64 @@ var domainAcceptanceTestCases = []acceptanceTestCase{
 			`,
 		},
 	},
+	{
+		// A `::regtype` constant in a CHECK is resolved when the domain is created, and PostgreSQL
+		// records it against the constraint's pg_constraint entry, not the domain's pg_type entry.
+		// The names put the dependent domain first by name.
+		name: "create a domain whose CHECK names another domain as a regtype constant",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foo();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE DOMAIN z_referenced_code AS TEXT
+                CONSTRAINT z_referenced_code_check CHECK (strpos(VALUE, '.') > 0);
+            CREATE DOMAIN a_dependent_code AS TEXT
+                CONSTRAINT a_dependent_code_check CHECK (pg_typeof(VALUE) <> 'z_referenced_code'::regtype);
+            CREATE TABLE foo();
+			`,
+		},
+	},
+	{
+		name: "drop a domain whose CHECK names another domain as a regtype constant, and the domain it names",
+		oldSchemaDDL: []string{
+			`
+            CREATE DOMAIN z_referenced_code AS TEXT
+                CONSTRAINT z_referenced_code_check CHECK (strpos(VALUE, '.') > 0);
+            CREATE DOMAIN a_dependent_code AS TEXT
+                CONSTRAINT a_dependent_code_check CHECK (pg_typeof(VALUE) <> 'z_referenced_code'::regtype);
+            CREATE TABLE foo();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foo();
+			`,
+		},
+	},
+	{
+		name: "add to an existing domain a CHECK that names a new domain as a regtype constant",
+		oldSchemaDDL: []string{
+			`
+            CREATE DOMAIN a_dependent_code AS TEXT;
+            CREATE TABLE foo();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE DOMAIN z_referenced_code AS TEXT
+                CONSTRAINT z_referenced_code_check CHECK (strpos(VALUE, '.') > 0);
+            CREATE DOMAIN a_dependent_code AS TEXT
+                CONSTRAINT a_dependent_code_check CHECK (pg_typeof(VALUE) <> 'z_referenced_code'::regtype);
+            CREATE TABLE foo();
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
+		},
+	},
 }
 
 func TestDomainTestCases(t *testing.T) {
