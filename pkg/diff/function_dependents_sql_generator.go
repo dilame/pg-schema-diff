@@ -7,13 +7,14 @@ import (
 	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
-// A function the plan drops — because it is re-created (a changed result type, a re-created type
-// in its signature, a SQL-standard body over an altered column) or because its signature changes —
-// cannot be dropped while anything still depends on it: PostgreSQL refuses the DROP FUNCTION
-// (SQLSTATE 2BP01). Views, materialized views and SQL-standard function bodies that call it are
-// re-created around it as whole objects (see cascadeRecreatedFunctions and
-// cascadeRecreatedRelationViews). The objects below live inside a table, so the table's own
-// statements cannot carry them: those run either before the drop or after the create, never both.
+// A function the plan drops — because it is re-created (a changed result type, a parameter that
+// lost its default, a re-created type in its signature, a SQL-standard body over an altered
+// column) or because its signature changes — cannot be dropped while anything still depends on it:
+// PostgreSQL refuses the DROP FUNCTION (SQLSTATE 2BP01). Views, materialized views and
+// SQL-standard function bodies that call it are re-created around it as whole objects (see
+// cascadeRecreatedFunctions and cascadeRecreatedRelationViews). The objects below live inside a
+// table, so the table's own statements cannot carry them: those run either before the drop or
+// after the create, never both.
 //
 // Each such table gets a pair of vertices. The release vertex detaches the table's objects from
 // the function before it is dropped: it drops the policies that call it and the column defaults
@@ -24,11 +25,13 @@ import (
 // The table's own diff no longer carries what the release drops: it neither alters a policy the
 // release drops nor sets a default the restore sets.
 //
-// A check constraint or an index that calls such a function is not re-created. Re-adding a check
-// constraint validates every row of the table, and rebuilding an index takes as long as the table
-// is large, without the index serving any query in between; both are long operations a plan should
-// not slip in behind a function change. The plan fails instead, naming the function and the
-// object, so the operator can rewrite or split the change.
+// A check constraint, an index, a generated column or a domain's check constraint that calls such
+// a function is not re-created. Re-adding a check constraint validates every row of the table (a
+// domain's, of every table that uses the domain), re-creating a generated column rewrites the
+// table, and rebuilding an index takes as long as the table is large, without the index serving
+// any query in between; these are long operations a plan should not slip in behind a function
+// change. The plan fails instead, naming the function and the object, so the operator can rewrite
+// or split the change.
 
 // functionDependentsRebind is one table's objects that call a function the plan drops.
 type functionDependentsRebind struct {
@@ -169,10 +172,12 @@ func readsAnyRecreatedRelation(dependencies []schema.RelationDependency, recreat
 	return false
 }
 
-// refuseUnrebindableFunctionDependents fails the plan when a check constraint or an index of a
-// table the plan keeps calls a function the plan drops. See the comment at the top of this file.
+// refuseUnrebindableFunctionDependents fails the plan when a check constraint, a generated column
+// or an index of a table the plan keeps, or a domain the plan keeps, calls a function the plan
+// drops. See the comment at the top of this file.
 func refuseUnrebindableFunctionDependents(
 	tableDiffs listDiff[schema.Table, tableDiff],
+	domainDiffs listDiff[schema.Domain, domainDiff],
 	oldIndexes []schema.Index,
 	dropped map[string]bool,
 ) error {
@@ -186,6 +191,32 @@ func refuseUnrebindableFunctionDependents(
 						"re-adding the constraint would validate every row of the table, so a plan does not re-create it: %w",
 						f.GetFQEscapedName(), cc.Name, td.old.GetFQEscapedName(), ErrNotImplemented)
 				}
+			}
+		}
+		for _, c := range td.old.Columns {
+			if c.GeneratedColumnType == "" {
+				continue
+			}
+			for _, f := range c.DefaultDependsOnFunctions {
+				if dropped[f.GetName()] {
+					return fmt.Errorf("function %s is dropped by this plan, and generated column %s on table %s calls it: "+
+						"re-creating the column would rewrite the table, so a plan does not re-create it: %w",
+						f.GetFQEscapedName(), schema.EscapeIdentifier(c.Name), td.old.GetFQEscapedName(), ErrNotImplemented)
+				}
+			}
+		}
+	}
+	for _, dd := range domainDiffs.alters {
+		// A domain that stops calling the function drops its constraint in place, which is planned.
+		if !keepsCallingDroppedFunction(dd.old.DependsOnFunctions, dd.new.DependsOnFunctions, dropped) {
+			continue
+		}
+		for _, f := range dd.old.DependsOnFunctions {
+			if dropped[f.GetName()] {
+				return fmt.Errorf("function %s is dropped by this plan, and domain %s calls it: "+
+					"re-adding the domain's check constraint would validate every row of every table that uses the domain, "+
+					"so a plan does not re-create it: %w",
+					f.GetFQEscapedName(), dd.old.GetFQEscapedName(), ErrNotImplemented)
 			}
 		}
 	}

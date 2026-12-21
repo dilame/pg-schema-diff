@@ -281,8 +281,8 @@ var (
 			GRANT SELECT (content, author) ON schema_2.foo TO some_role_1;
 			GRANT UPDATE (content) ON schema_2.foo TO some_role_2 WITH GRANT OPTION;
 		`},
-			expectedHash:           "87da83ac0ab1ba11",
-			expectedHashBeforePG15: "cb3c3f37d5d00c7f",
+			expectedHash:           "b131eafda7550569",
+			expectedHashBeforePG15: "fad3e500e2c4ef12",
 			expectedSchema: Schema{
 				NamedSchemas: []NamedSchema{
 					publicSchema,
@@ -709,8 +709,8 @@ var (
 			ALTER TABLE foo_fk_1 ADD CONSTRAINT foo_fk_1_fk FOREIGN KEY (author, content) REFERENCES foo_1 (author, content)
 				NOT VALID;
 		`},
-			expectedHash:           "97e7b329b54ebfb4",
-			expectedHashBeforePG15: "da6ebf537fbbbf06",
+			expectedHash:           "4b4a2c774ea814c8",
+			expectedHashBeforePG15: "16b43b9fdcc3d943",
 			expectedSchema: Schema{
 				NamedSchemas: []NamedSchema{
 					publicSchema,

@@ -1476,6 +1476,31 @@ var columnAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
 		},
 	},
+	{
+		name: "refuse to re-create a generated column around a function that loses a parameter default",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION scaled(p INT, factor INT DEFAULT 2) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT p * factor $$;
+
+            CREATE TABLE foobar(id INT, scaled_id INT GENERATED ALWAYS AS (scaled(id)) STORED);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION scaled(p INT, factor INT) RETURNS INT
+                LANGUAGE sql IMMUTABLE
+                AS $$ SELECT p * factor $$;
+
+            CREATE TABLE foobar(id INT, scaled_id INT GENERATED ALWAYS AS (scaled(id, 2)) STORED);
+			`,
+		},
+		// Re-creating the column would rewrite the table, so the plan names the function and the
+		// column instead.
+		expectedPlanErrorIs:       diff.ErrNotImplemented,
+		expectedPlanErrorContains: "generated column \"scaled_id\"",
+	},
 }
 
 func TestColumnTestCases(t *testing.T) {
