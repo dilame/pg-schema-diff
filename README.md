@@ -101,13 +101,23 @@ feature areas on top of it:
   column whose type the plan changes is dropped among the table's statements,
   before the type change PostgreSQL refuses while the policy exists, and
   created by the policy vertex after them
-- Check constraints that call functions. Such a constraint is added (`NOT VALID`, then
-  `VALIDATE` on an existing table) by a statement of its own, after its table's own statements and
-  after every function it calls is created or replaced, and is dropped before both. When a function
-  that a kept constraint calls, directly or through a `BEGIN ATOMIC` body, is replaced, the
-  constraint stays and the plan carries a `CORRECTNESS` hazard: PostgreSQL does not recheck the
-  stored rows against the new definition. A constraint reached only through a body PostgreSQL does
-  not record (a string body, PL/pgSQL) is not warned of
+- Table check constraints that call functions. Such a constraint is added (`NOT VALID`, then
+  `VALIDATE` on an existing table) after its table's own statements and after every function it
+  calls is created or replaced, and is dropped before a function it calls is dropped. A changed
+  constraint is changed whole there: its `DROP CONSTRAINT` is immediately followed by its
+  `ADD CONSTRAINT`, before the table's column drops. Exception: a changed constraint whose old
+  expression calls a function the plan drops, or reads a column whose type the plan changes, is
+  dropped before that. When a function that a kept constraint calls, directly or through a
+  `BEGIN ATOMIC` body, is replaced, the constraint stays and the plan carries a `CORRECTNESS`
+  hazard: PostgreSQL does not recheck the stored rows against the new definition. The hazard covers
+  table check constraints only. The plan does not warn when the replaced function is called by a
+  domain's check constraint, an index or a stored generated column, although PostgreSQL neither
+  rechecks nor recomputes the stored values there either. Nor does it warn of a constraint reached
+  only through a body PostgreSQL does not record (a string body, PL/pgSQL)
+- `VALIDATE CONSTRAINT` reads every row of the table and has the default statement timeout of three
+  seconds. For a large table, raise it with
+  `--statement-timeout-modifier 'pattern="VALIDATE CONSTRAINT" timeout=20m'`. A validation that
+  times out leaves the constraint in place as `NOT VALID`, and the next plan validates it
 - Expressions that parse back into the object they were read from.
   PostgreSQL stores a row comparison `ROW(…) IS DISTINCT FROM ROW(…)` and an
   `IN`, `NOT IN` or row `IN` list whose items read columns as a chain of `OR`s

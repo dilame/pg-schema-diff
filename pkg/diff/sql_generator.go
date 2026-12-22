@@ -825,6 +825,7 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 	for _, f := range diff.functionDiffs.adds {
 		addedFunctionNames[f.GetName()] = true
 	}
+	droppedFunctions := droppedFunctionNames(diff.functionDiffs)
 
 	tablePartialGraph, err := generatePartialGraph(legacyToNewSqlVertexGenerator[schema.Table, tableDiff](&tableSQLVertexGenerator{
 		randReader:              s.randReader,
@@ -835,6 +836,7 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 		defaultPrivileges:       diff.new.DefaultPrivileges,
 		applyingRole:            diff.old.ApplyingRole,
 		addedFunctionNames:      addedFunctionNames,
+		droppedFunctionNames:    droppedFunctions,
 	}), diff.tableDiffs)
 	if err != nil {
 		return nil, fmt.Errorf("resolving table diff: %w", err)
@@ -852,7 +854,7 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 		return nil, fmt.Errorf("resolving altered table policies: %w", err)
 	}
 	partialGraph = concatPartialGraphs(partialGraph, alteredTablePoliciesPartialGraph)
-	functionCheckConstraintsGraph, err := functionCheckConstraintsPartialGraph(diff.tableDiffs, droppedFunctionNames(diff.functionDiffs))
+	functionCheckConstraintsGraph, err := functionCheckConstraintsPartialGraph(diff.tableDiffs, droppedFunctions)
 	if err != nil {
 		return nil, fmt.Errorf("resolving check constraints that call functions: %w", err)
 	}
@@ -1243,6 +1245,9 @@ type tableSQLVertexGenerator struct {
 	// the table or column is created, so the table must wait for it. A function the plan leaves
 	// alone, or alters in place, already exists under that signature.
 	addedFunctionNames map[string]bool
+	// droppedFunctionNames holds the names of the functions the plan drops: a check constraint that
+	// calls one is not dropped among the table's own statements (see buildTableCheckConstraintChanges).
+	droppedFunctionNames map[string]bool
 }
 
 func (t *tableSQLVertexGenerator) Add(table schema.Table) ([]Statement, error) {
@@ -1504,8 +1509,7 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 		deletedColumnsByName:   buildSchemaObjByNameMap(diff.columnsDiff.deletes),
 		isNewTable:             false,
 	})
-	ownCheckConstraintDiff, _ := splitFunctionCheckConstraints(diff.checkConstraintDiff)
-	checkConsPartialGraph, err := generatePartialGraph(checkConGenerator, ownCheckConstraintDiff)
+	checkConsPartialGraph, err := generatePartialGraph(checkConGenerator, buildTableCheckConstraintChanges(diff, t.droppedFunctionNames).own)
 	if err != nil {
 		return nil, fmt.Errorf("resolving check constraints sql: %w", err)
 	}
@@ -1857,8 +1861,9 @@ var (
 	// so we might have to improve it in the future.
 	// Notably, a false positive is much worse than a false negative because a false negative will result in an unnecessary
 	// check constraint being built, but a false positive will result in a column being changed to `NOT NULL` without
-	// a backing check constraint or a warning to the user. We should be very conservative with this regex.
-	isNotNullCCRegex = regexp.MustCompile(`^\(*((".*")|(\S*)) IS NOT NULL\)*$`)
+	// a backing check constraint or a warning to the user. We should be very conservative with this regex: it accepts
+	// one column name, quoted or not, and nothing else. A function of the column can hold for a NULL column.
+	isNotNullCCRegex = regexp.MustCompile(`^\(*("([^"]|"")+"|[a-z_][a-z0-9_]*) IS NOT NULL\)*$`)
 )
 
 func isValidNotNullCC(cc schema.CheckConstraint) bool {
@@ -1866,10 +1871,6 @@ func isValidNotNullCC(cc schema.CheckConstraint) bool {
 		return false
 	}
 	if !cc.IsValid {
-		return false
-	}
-	if callsFunction(cc) {
-		// The regex reads f(col) as a column, and f(col) IS NOT NULL can hold for a NULL col.
 		return false
 	}
 	return isNotNullCCRegex.MatchString(cc.Expression)
@@ -2149,6 +2150,17 @@ func (csg *columnSQLVertexGenerator) Alter(diff columnDiff) ([]Statement, error)
 	stmts = append(stmts, commentDDLForAlter(commentTargetColumn(csg.tableName, newColumn.Name), oldColumn.Description, newColumn.Description)...)
 
 	return stmts, nil
+}
+
+// typeChangedColumnNames returns the names of the columns whose type the plan changes.
+func typeChangedColumnNames(diff tableDiff) map[string]bool {
+	names := make(map[string]bool)
+	for _, d := range diff.columnsDiff.alters {
+		if changesColumnType(d.old, d.new) {
+			names[d.old.Name] = true
+		}
+	}
+	return names
 }
 
 // changesColumnType reports whether altering old into new runs ALTER COLUMN ... TYPE: its type or
@@ -2919,11 +2931,15 @@ func (csg *checkConstraintSQLVertexGenerator) createCheckConstraintStatement(con
 }
 
 func (csg *checkConstraintSQLVertexGenerator) Delete(con schema.CheckConstraint) ([]Statement, error) {
-	return []Statement{{
-		DDL:         dropConstraintDDL(csg.tableName, schema.EscapeIdentifier(con.Name)),
+	return []Statement{dropCheckConstraintStatement(csg.tableName, con)}, nil
+}
+
+func dropCheckConstraintStatement(table schema.SchemaQualifiedName, con schema.CheckConstraint) Statement {
+	return Statement{
+		DDL:         dropConstraintDDL(table, schema.EscapeIdentifier(con.Name)),
 		Timeout:     statementTimeoutDefault,
 		LockTimeout: lockTimeoutDefault,
-	}}, nil
+	}
 }
 
 func (csg *checkConstraintSQLVertexGenerator) Alter(diff checkConstraintDiff) ([]Statement, error) {
