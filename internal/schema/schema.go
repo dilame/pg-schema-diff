@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/dilame/postgres-migration-planner/internal/concurrent"
+	"github.com/dilame/postgres-migration-planner/internal/queries"
 	"github.com/jackc/pgx/v4"
 	"github.com/mitchellh/hashstructure/v2"
-	"github.com/stripe/pg-schema-diff/internal/concurrent"
-	"github.com/stripe/pg-schema-diff/internal/queries"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -2932,7 +2932,7 @@ type viewDefinitionCanonicalizer struct {
 
 // temporaryViewPrefix names the temporary views in pg_temp. They collide with
 // nothing (a stored view cannot live in pg_temp) and disappear with the session.
-const temporaryViewPrefix = "pg_temp.__pg_schema_diff_canonical_"
+const temporaryViewPrefix = "pg_temp.__pgmp_canonical_"
 
 func (c *viewDefinitionCanonicalizer) canonicalize(ctx context.Context, definition string) (string, error) {
 	c.created++

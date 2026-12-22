@@ -6,14 +6,14 @@ import (
 	"os/exec"
 	"regexp"
 
+	"github.com/dilame/postgres-migration-planner/internal/pgengine"
 	"github.com/hashicorp/go-version"
-	"github.com/stripe/pg-schema-diff/internal/pgengine"
 )
 
 const (
 	// FixedRestrictKey is a constant restricted key that can be used for tests and other use cases where
 	// a constant restrict key is needed.
-	FixedRestrictKey = "pgschemadiffrestrict"
+	FixedRestrictKey = "pgmprestrict"
 )
 
 var (

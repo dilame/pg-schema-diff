@@ -21,11 +21,11 @@ assignees: ''
 4. See error -->
 
 ### Context 
-<!-- Fetch from "pg-schema-diff version" if using the CLI or go.mod if using the library -->
-pg-schema-diff version: Some sha or version
+<!-- Fetch from "pgmp version" if using the CLI or go.mod if using the library -->
+pgmp version: Some sha or version
 <!-- If you are using the CLI or using the library programatically -->
-pg-schema-diff usage: [CLI | LIBRARY]
-Postgres version: [14, 15, 16, 17]
+pgmp usage: [CLI | LIBRARY]
+PostgreSQL version: [14, 15, 16, 17, 18]
 <!-- Only if relevant -->
-pg_dump of database: Gist link
+pg_dump --schema-only of the database: Gist link
 

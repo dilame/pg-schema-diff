@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 // setExpressionMinServerVersion is the first server that has ALTER COLUMN ... SET EXPRESSION.

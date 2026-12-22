@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dilame/postgres-migration-planner/internal/pgengine"
 	_ "github.com/jackc/pgx/v4/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/internal/pgengine"
 )
 
 func TestGetSchema_RestoresCheckFunctionBodiesOnPooledConnection(t *testing.T) {

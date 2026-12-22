@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dilame/postgres-migration-planner/internal/util"
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/log"
+	"github.com/dilame/postgres-migration-planner/pkg/tempdb"
 	"github.com/jackc/pgx/v4"
 	"github.com/spf13/cobra"
-	"github.com/stripe/pg-schema-diff/internal/util"
-	"github.com/stripe/pg-schema-diff/pkg/diff"
-	"github.com/stripe/pg-schema-diff/pkg/log"
-	"github.com/stripe/pg-schema-diff/pkg/tempdb"
 )
 
 const (
@@ -42,7 +42,7 @@ func buildPlanCmd() *cobra.Command {
 
 	fromSchemaFlags := createSchemaSourceFlags(cmd, "from-")
 	toSchemaFlags := createSchemaSourceFlags(cmd, "to-")
-	tempDbConnFlags := createConnectionFlags(cmd, "temp-db-", "The temporary database to use for schema extraction. This is optional if diffing to/from a Postgres instance")
+	tempDbConnFlags := createConnectionFlags(cmd, "temp-db-", "The temporary database to use for schema extraction. This is optional if diffing to/from a PostgreSQL instance")
 	planOptsFlags := createPlanOptionsFlags(cmd)
 	outputFmt := outputFormatSql
 	cmd.Flags().Var(
@@ -75,7 +75,7 @@ func buildPlanCmd() *cobra.Command {
 				//
 				// Notably, a temporary database is NOT required if both databases are DSNs..., but inherently that means
 				// we can derive a tempdDbDsn (this case is never hit).
-				return fmt.Errorf("at least one Postgres server must be provided to generate a plan. either --%s, --%s or --%s must be set. Without a temporary Postgres database, pg-schema-diff cannot extract the schema from DDL", tempDbConnFlags.dsnFlagName, fromSchemaFlags.connFlags.dsnFlagName, toSchemaFlags.connFlags.dsnFlagName)
+				return fmt.Errorf("at least one PostgreSQL server must be provided to generate a plan. either --%s, --%s or --%s must be set. Without a temporary PostgreSQL database, pgmp cannot extract the schema from DDL", tempDbConnFlags.dsnFlagName, fromSchemaFlags.connFlags.dsnFlagName, toSchemaFlags.connFlags.dsnFlagName)
 			}
 		}
 		tempDbConnConfig, err := parseConnectionFlags(tempDbConnFlags)
@@ -223,7 +223,7 @@ func createPlanOptionsFlags(cmd *cobra.Command) *planOptionsFlags {
 	cmd.Flags().StringArrayVar(&flags.excludeSchemas, "exclude-schema", nil, "Exclude the specified schema in the plan")
 
 	cmd.Flags().BoolVar(&flags.dataPackNewTables, "data-pack-new-tables", true, "If set, will data pack new tables in the plan to minimize table size (re-arranges columns).")
-	cmd.Flags().BoolVar(&flags.disablePlanValidation, "disable-plan-validation", false, "If set, will disable plan validation. Plan validation runs the migration against a temporary"+
+	cmd.Flags().BoolVar(&flags.disablePlanValidation, "disable-plan-validation", false, "If set, will disable plan validation. Plan validation runs the migration against a temporary "+
 		"database with an identical schema to the original, asserting that the generated plan actually migrates the schema to the desired target. "+
 		"It is also the only place the bodies of the routines the plan creates are checked (the plan creates them with check_function_bodies off), "+
 		"so with validation disabled a wrong routine body is checked nowhere.")

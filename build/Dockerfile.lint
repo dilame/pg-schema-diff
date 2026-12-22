@@ -15,7 +15,7 @@ RUN pip install --break-system-packages wheel
 RUN pip install --break-system-packages "Cython<3.0" pyyaml --no-build-isolation
 RUN pip install --break-system-packages "sqlfluff==3.3.0"
 
-WORKDIR /pg-schema-diff
+WORKDIR /pgmp
 COPY . .
 
 CMD ["lint"]

@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dilame/postgres-migration-planner/internal/pgidentifier"
+	"github.com/dilame/postgres-migration-planner/internal/util"
+	"github.com/dilame/postgres-migration-planner/pkg/log"
+	"github.com/dilame/postgres-migration-planner/pkg/schema"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v4"
 	_ "github.com/jackc/pgx/v4/stdlib"
-	"github.com/stripe/pg-schema-diff/internal/pgidentifier"
-	"github.com/stripe/pg-schema-diff/internal/util"
-	"github.com/stripe/pg-schema-diff/pkg/log"
-	"github.com/stripe/pg-schema-diff/pkg/schema"
 )
 
 const (
@@ -138,7 +138,7 @@ type (
 //
 // WARNING:
 // It is possible this will lead to orphaned temporary databases. These orphaned databases should be pretty small if
-// they're only being used by the pg-schema-diff library, but it's recommended to clean them up when possible. This can
+// they're only being used by the tool, but it's recommended to clean them up when possible. This can
 // be done by deleting all old databases with the provided temp db prefix. The metadata table can be inspected to find
 // when the temporary database was created, e.g., to create a TTL
 func NewOnInstanceFactory(ctx context.Context, createConnPoolForDb CreateConnPoolForDbFn, opts ...OnInstanceFactoryOpt) (_ Factory, _retErr error) {
@@ -155,7 +155,7 @@ func NewOnInstanceFactory(ctx context.Context, createConnPoolForDb CreateConnPoo
 		opt(&options)
 	}
 	if !pgidentifier.IsSimpleIdentifier(options.dbPrefix) {
-		return nil, fmt.Errorf("dbPrefix (%s) must be a simple Postgres identifier matching the following regex: %s", options.dbPrefix, pgidentifier.SimpleIdentifierRegex)
+		return nil, fmt.Errorf("dbPrefix (%s) must be a simple PostgreSQL identifier matching the following regex: %s", options.dbPrefix, pgidentifier.SimpleIdentifierRegex)
 	}
 
 	rootDb, err := createConnPoolForDb(ctx, options.rootDatabase)

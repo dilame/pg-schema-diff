@@ -1,0 +1,40 @@
+# Generated columns
+
+The schema model holds generated columns: `GENERATED ALWAYS AS … STORED`, and
+`VIRTUAL` on PostgreSQL 18. They are planned and validated like other columns.
+
+## Adding one
+
+Adding a stored generated column computes the expression for every existing
+row, so it rewrites the table and carries an `ACQUIRES_ACCESS_EXCLUSIVE_LOCK`
+hazard. A virtual column is computed on read; adding it rewrites nothing. A
+generated column is added after the columns it reads, whatever their position
+in the target.
+
+## Changing the expression, in place
+
+A changed expression is planned as `ALTER COLUMN … SET EXPRESSION`, in this
+order:
+
+1. A check constraint that needs the old values is dropped first.
+2. The expression is changed.
+3. A `NOT NULL` or a check constraint that needs the new values follows.
+4. For a stored column, its statistics are collected again (`ANALYZE`, hazard
+   `IMPACTS_DATABASE_PERFORMANCE`), because the change removes them.
+
+`SET EXPRESSION` needs PostgreSQL 17 or later. The change of a stored column
+carries `ACQUIRES_ACCESS_EXCLUSIVE_LOCK`: the table is rewritten while it is
+locked. The change of a virtual `NOT NULL` column carries it too, because
+PostgreSQL reads every row to check the new expression. A nullable virtual
+column changes without a hazard.
+
+PostgreSQL rewrites the table for a stored column and rebuilds its indexes in
+the same statement. So a unique index of that table that the plan drops or
+replaces is dropped before the change, and a replaced one is missing until the
+new one is built.
+
+## When the plan is refused
+
+Where PostgreSQL cannot do the change in place, the plan is refused and names
+the column. The cases are listed in
+[Migrations the tool refuses](migrations-the-tool-refuses-and-the-limits-of-ordering-and-re-creation.md).

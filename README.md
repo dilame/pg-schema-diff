@@ -1,420 +1,296 @@
-# pg-schema-diff
-[![run_tests](https://github.com/stripe/pg-schema-diff/actions/workflows/run-tests.yaml/badge.svg)](https://github.com/stripe/pg-schema-diff/actions/workflows/run-tests.yaml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/stripe/pg-schema-diff)](https://goreportcard.com/report/github.com/stripe/pg-schema-diff)
-[![Go Reference](https://pkg.go.dev/badge/github.com/stripe/pg-schema-diff.svg)](https://pkg.go.dev/github.com/stripe/pg-schema-diff)
-![GitHub Release](https://img.shields.io/github/v/release/stripe/pg-schema-diff?include_prereleases)
+# Postgres Migration Planner (PGMP)
 
-Computes the diff(erences) between Postgres database schemas and generates the SQL required to get your database schema from point A to B with 
-minimal downtime & locks. This enables you to take your database and migrate it to any desired schema defined in plain DDL.
+[![run_tests](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml/badge.svg)](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml)
 
-## About this fork
+Postgres Migration Planner plans migrations for PostgreSQL databases. You
+declare the schema you want as plain SQL files. PGMP reads your database as it
+is, works out the difference and prints the statements that take the database
+to your schema. The statements are ordered, carry their own timeouts, and use
+the online operations PostgreSQL offers, so a live database keeps serving
+traffic wherever that is possible. Where it is not, the plan says so before
+anything runs.
 
-This fork (`dilame/pg-schema-diff`) is developed independently of upstream
-([stripe/pg-schema-diff](https://github.com/stripe/pg-schema-diff)): upstream
-has not been accepting external pull requests, so changes land on this fork's
-`main` branch directly. `main` tracks upstream and carries the following
-feature areas on top of it:
+It is for teams that keep their schema as SQL in version control and want
+migrations written by a tool, reviewed as a plan, and applied with the risks
+named.
 
-- User-defined composite types (including nested and array dependencies) and
-  user-defined domains, with drop-and-recreate of dependent routines
-- `COMMENT ON` support for tables, views, materialized views, columns,
-  routines, types, and domains
-- Privilege diffs (`GRANT`/`REVOKE`) for tables, views, materialized views,
-  columns, schemas, routines, sequences, types and domains, and default
-  privileges; object ownership drift detection (`OWNER TO`). A new object's ACL
-  is compared with the class default and the default privileges its schema
-  grants to the role the plan applies as (a rule scoped with `FOR ROLE` to
-  another role does not apply), so a REVOKE that the target declares over such
-  a grant is part of the plan. A sequence's privileges are planned for
-  standalone, serial-owned and identity-owned sequences; an identity-owned
-  sequence's definition stays with its column
-- In-place replacement of views (`CREATE OR REPLACE VIEW`) when output columns
-  stay compatible, including re-creation of dependent views and ordering
-  around the relations and functions the definition reads
-- A table, a view or a materialized view that becomes another of the three under
-  its old name: the old relation is dropped first, and the views and
-  `BEGIN ATOMIC` functions that keep reading the name are re-created around it.
-  Dropping a table this way carries the `DELETES_DATA` hazard, like any other
-  drop of a table; its rows are not moved into the new relation
-- Re-creation of materialized views that come back populated and with their
-  indexes, including plan validation of the populated state
-- Generated columns in the schema model, plan generation and validation:
-  `GENERATED ALWAYS AS … STORED` and PostgreSQL 18 `VIRTUAL`. A changed
-  expression is planned in place, `ALTER COLUMN … SET EXPRESSION`, before a
-  `NOT NULL` or a check constraint that needs the new values and after dropping
-  one that needs the old. PostgreSQL rewrites the table for a stored column and
-  rebuilds its indexes in the same statement, so a unique index of that table that
-  the plan drops or replaces is dropped before it; a replaced one is missing until
-  the new one is built. The column's statistics are collected again after it. Where PostgreSQL cannot do it in
-  place, the plan is refused (see [Unsupported migrations](#unsupported-migrations))
-- Plan validation applies the plan to a copy of the current schema and compares
-  the result with the target schema as it was read from its source. The generator
-  has no part in the comparison, so a difference it has no statement for, or loses
-  when it creates an object, fails the plan. Left out are the order of a table's
-  columns, unless the plan respects it; how the default of an added column is
-  stored for the rows that were there before it; whether an index is invalid;
-  privileges, whose statements validation does not run; and the printed text of a
-  function or a view, whose canonical form is compared. Validation sees only what
-  the schema model holds (see [What a plan does not see](#what-a-plan-does-not-see))
-- Drop-and-recreate of functions whose signature or `BEGIN ATOMIC` body is
-  affected by a change (changed result type, a parameter that lost its default,
-  altered referenced columns, recreated composite types or domains), or whose
-  body reads a re-created view or materialized view, with dependent object
-  re-creation. A default that is added, or whose value changes, is replaced in
-  place (see the exception in [Unsupported migrations](#unsupported-migrations))
-- SQL-standard function bodies (`BEGIN ATOMIC`), canonical function and view
-  definition comparison
-- Routine bodies that name what the same plan creates. PostgreSQL checks a
-  routine's body at `CREATE` (`check_function_bodies`): a PL/pgSQL body's
-  variable types, `%TYPE` and `%ROWTYPE`, and every relation and type a
-  string-body SQL routine's queries name, must exist, and none of these
-  references is recorded where the plan can order by it. A plan that creates,
-  replaces or re-creates a routine therefore turns the check off with
-  `SET check_function_bodies = off` right before the first such statement and
-  `RESET`s it right after the last, as `pg_dump` does; these two statements are
-  part of the plan and are applied with it. Plan validation then checks the body
-  of every routine the plan creates with the check on, by calling its language's
-  validator once the whole plan has run, so a body that names something the
-  migrated schema does not have fails the plan. This is the only place the
-  bodies are checked: with plan validation disabled
-  (`--disable-plan-validation`), a wrong body is checked nowhere. A `BEGIN ATOMIC` body is checked
-  at `CREATE` whatever the setting and is ordered after what it reads
-- Schema-qualified object support, table persistence drift, ordering fixes
-  (routines after signature relations, a composite type ordered against the
-  tables, functions and procedures that use it and the relations whose row
-  types its attributes use — a table uses a type when PostgreSQL records it
-  (`pg_depend`) for one of its columns, constraints, column defaults,
-  generation expressions, indexes, policies or triggers, and no other table is
-  ordered against the type, a table after the functions its column defaults
-  call, a domain after the domains its base type and its check constraints
-  name — a check names a domain when PostgreSQL records it for that
-  constraint, as a `::regtype` constant does — and dropped before them, a
-  policy's drop or change before the drop of a relation its old
-  expression reads and its new one does not, columns added to an existing
-  table in the target's physical order, except that a generated column is
-  added after the columns it reads). Known limits: a policy that keeps
-  reading a relation the plan drops and re-creates is not ordered against that
-  relation, and a procedure whose signature or `BEGIN ATOMIC` body names such a
-  relation is not re-created around it, so such a plan fails validation at the
-  relation's `DROP`; a plan that drops a procedure whose signature names a view
-  that becomes a table is refused with a dependency cycle
-- Policies ordered by what they name, and nothing ordered by a policy. A
-  table's policies are written by one vertex per table, after the table's own
-  statements and after every function and relation their expressions name; no
-  other statement waits for it except, on an existing table, the drops of the
-  table's columns: a table's indexes, constraints and triggers, and a routine
-  whose `BEGIN ATOMIC` body reads the table, are ordered by the table, not by
-  its policies. A changed policy is changed whole there: either one
-  `ALTER POLICY`, or, when `ALTER POLICY` cannot express the change (its
-  command, permissive or restrictive), its `DROP POLICY` immediately followed
-  by its `CREATE POLICY`. On an existing table this runs after the columns the
-  new expression reads are added and before the columns only the old one reads
-  are dropped, so a policy that stops reading a dropped column is altered, not
-  re-created. A policy re-created around a function the plan drops and creates
-  again is dropped before that function and created by the same vertex, and
-  enabling and forcing RLS on an existing table run after every policy that
-  vertex creates. Exception: a re-created policy whose old expression reads a
-  column whose type the plan changes is dropped among the table's statements,
-  before the type change PostgreSQL refuses while the policy exists, and
-  created by the policy vertex after them
-- Table check constraints that call functions. Such a constraint is added (`NOT VALID`, then
-  `VALIDATE` on an existing table) after its table's own statements and after every function it
-  calls is created or replaced, and is dropped before a function it calls is dropped. A changed
-  constraint is changed whole there: its `DROP CONSTRAINT` is immediately followed by its
-  `ADD CONSTRAINT`, before the table's column drops. Exception: a changed constraint whose old
-  expression calls a function the plan drops, or reads a column whose type the plan changes, is
-  dropped before that. When a function that a kept constraint calls, directly or through a
-  `BEGIN ATOMIC` body, is replaced, the constraint stays and the plan carries a `CORRECTNESS`
-  hazard: PostgreSQL does not recheck the stored rows against the new definition. The hazard covers
-  table check constraints only. The plan does not warn when the replaced function is called by a
-  domain's check constraint, an index or a stored generated column, although PostgreSQL neither
-  rechecks nor recomputes the stored values there either. Nor does it warn of a constraint reached
-  only through a body PostgreSQL does not record (a string body, PL/pgSQL)
-- `VALIDATE CONSTRAINT` reads every row of the table and has the default statement timeout of three
-  seconds. For a large table, raise it with
-  `--statement-timeout-modifier 'pattern="VALIDATE CONSTRAINT" timeout=20m'`. A validation that
-  times out leaves the constraint in place as `NOT VALID`, and the next plan validates it
-- Expressions that parse back into the object they were read from.
-  PostgreSQL stores a row comparison `ROW(…) IS DISTINCT FROM ROW(…)` and an
-  `IN`, `NOT IN` or row `IN` list whose items read columns as a chain of `OR`s
-  (for `NOT IN`, `AND`s) nested to the left, which the deparser prints with
-  every parenthesis and the grammar flattens when the printed text is parsed.
-  Every object a plan creates from printed text — a trigger's `WHEN`, a table's
-  and a domain's check constraint, an index's expressions and predicate, a
-  policy's `USING` and `WITH CHECK`, a column's default and generation
-  expression, a domain's default, a function's or procedure's parameter
-  defaults and `BEGIN ATOMIC` body, and a view's and a materialized view's
-  query — prints the first operand of every `OR` (`AND`) that is itself an `OR`
-  (`AND`) with `::boolean`, which the grammar does not flatten and PostgreSQL
-  drops when it stores the expression, so the created object holds exactly the
-  target's expression and the next plan is empty. This is the one list of the
-  kinds read this way; a new kind read from the deparser joins it. A view's
-  query is read without pretty-printing (`pg_get_viewdef(…, false)`), because
-  the pretty form prints such a chain without its parentheses
-- Table storage parameters (`pg_class.reloptions`): a new table's `CREATE TABLE`
-  carries its `WITH (...)`, a changed parameter is planned as
-  `ALTER TABLE ... SET/RESET`, and plan validation compares them
+## An example
 
-The populated state of a materialized view (`pg_class.relispopulated`) is part
-of the schema and of the schema hash used for drift detection: a view that was
-populated and has become empty is drift, not an unchanged schema.
+The schema lives in a directory of `.sql` files. The database was created from
+an earlier version of it. This is the change, as a diff of `schema/schema.sql`:
 
-A plan that adds or re-creates a materialized view which is populated in the
-target schema runs `REFRESH MATERIALIZED VIEW` as the role applying the plan,
-before the view's owner changes. That role must be able to read every relation
-the view's query reads; if it cannot, the plan fails at the refresh with
-PostgreSQL's `permission denied for table …`.
-
-The tooling attempts to use native postgres migration operations to perform online migrations and avoid locking wherever possible. Not all migrations will
-be lock-free and some might require downtime, but the hazards system will warn you ahead of time when that's the case.
-Stateful online migration techniques, like shadow tables, aren't yet supported.
-
-### Online index Replacement
-Your project's diff:
-```
-$ git diff
-diff --git a/schema/schema.sql b/schema/schema.sql
-index cc3a14b..cf4b32d 100644
---- a/schema/schema.sql
-+++ b/schema/schema.sql
-@@ -2,5 +2,5 @@ CREATE TABLE foobar(
-  	created_at timestamp,
- 	message text
+```diff
+ CREATE TABLE users (
+     id bigint PRIMARY KEY,
+-    email text NOT NULL,
+-    nickname text
++    email text NOT NULL
  );
--CREATE INDEX message_idx ON foobar(message);
-+CREATE INDEX message_idx ON foobar(message, created_at);
+
++CREATE UNIQUE INDEX users_email_idx ON users (email);
++
+ CREATE TABLE orders (
+     id bigint PRIMARY KEY,
+-    user_id bigint NOT NULL,
++    user_id bigint NOT NULL REFERENCES users (id),
+     total numeric(12, 2) NOT NULL
+ );
 ```
-The generated plan (*queries using `message_idx` will always have an index backing them, even while the new index is being built*):
+
+Ask for the plan:
+
 ```
-$ pg-schema-diff plan --from-dsn "postgres://postgres:postgres@localhost:5432/postgres" --to-dir ./schema
+$ pgmp plan --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir ./schema
 /*
 Statement 0
-*/
-SET SESSION statement_timeout = 3000;
-SET SESSION lock_timeout = 3000;
-ALTER INDEX "public"."message_idx" RENAME TO "pgschemadiff_tmpidx_message_idx_cWw18w4cQ_i7MKzfy7ek9g";
-
-/*
-Statement 1
   - INDEX_BUILD: This might affect database performance. Concurrent index builds require a non-trivial amount of CPU, potentially affecting database performance. They also can take a while but do not lock out writes.
 */
 SET SESSION statement_timeout = 1200000;
 SET SESSION lock_timeout = 3000;
-CREATE INDEX CONCURRENTLY message_idx ON public.foobar USING btree (message, created_at);
-
-/*
-Statement 2
-  - INDEX_DROPPED: Dropping this index means queries that use this index might perform worse because they will no longer will be able to leverage it.
-*/
-SET SESSION statement_timeout = 1200000;
-SET SESSION lock_timeout = 3000;
-DROP INDEX CONCURRENTLY "public"."pgschemadiff_tmpidx_message_idx_cWw18w4cQ_i7MKzfy7ek9g";
-```
-### Online `NOT NULL` constraint creation
-Your project's diff:
-```
-diff --git a/schema/schema.sql b/schema/schema.sql
-index cc3a14b..5a1cec2 100644
---- a/schema/schema.sql
-+++ b/schema/schema.sql
-@@ -1,5 +1,5 @@
- CREATE TABLE foobar(
-- 	created_at timestamp,
-+ 	created_at timestamp NOT NULL,
- 	message text
- );
- CREATE INDEX message_idx ON foobar(message);
-```
-The generated plan (*leverages check constraints to eliminate the need for a long-lived access-exclusive lock on the table*):
-```
-$ pg-schema-diff plan --from-dsn "postgres://postgres:postgres@localhost:5432/postgres" --to-dir ./schema
-/*
-Statement 0
-*/
-SET SESSION statement_timeout = 3000;
-SET SESSION lock_timeout = 3000;
-ALTER TABLE "public"."foobar" ADD CONSTRAINT "pgschemadiff_tmpnn_GimngG1rRkODhKvgjhGfNA" CHECK("created_at" IS NOT NULL) NOT VALID;
+CREATE UNIQUE INDEX CONCURRENTLY users_email_idx ON public.users USING btree (email);
 
 /*
 Statement 1
+  - DELETES_DATA: Deletes all values in the column
 */
 SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
-ALTER TABLE "public"."foobar" VALIDATE CONSTRAINT "pgschemadiff_tmpnn_GimngG1rRkODhKvgjhGfNA";
+ALTER TABLE "public"."users" DROP COLUMN "nickname";
 
 /*
 Statement 2
 */
 SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
-ALTER TABLE "public"."foobar" ALTER COLUMN "created_at" SET NOT NULL;
+ALTER TABLE "public"."orders" ADD CONSTRAINT "orders_user_id_fkey" FOREIGN KEY (user_id) REFERENCES users(id) NOT VALID;
 
 /*
 Statement 3
 */
 SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
-ALTER TABLE "public"."foobar" DROP CONSTRAINT "pgschemadiff_tmpnn_GimngG1rRkODhKvgjhGfNA";
+ALTER TABLE "public"."orders" VALIDATE CONSTRAINT "orders_user_id_fkey";
 ```
 
-# Key features
-* Declarative schema migrations
-* The use of postgres native operations for zero-downtime migrations wherever possible:
-  * Concurrent index builds
-  * Online index replacement: If some index is changed, the new version will be built before the old version is dropped, preventing a window where no index is backing queries
-  * Online constraint builds: Constraints (check, foreign key) are added as `INVALID` before being validated, eliminating the need
-	for a long access-exclusive lock on the table
-  * Online `NOT NULL` constraint creation using check constraints to eliminate the need for an access-exclusive lock on the table
-  * Prioritized index builds: Building new indexes is always prioritized over deleting old indexes
-* A comprehensive set of features to ensure the safety of planned migrations:
-  * Operators warned of dangerous operations.
-  * Migration plans are validated first against a temporary database exactly as they would be performed against the real database.
-# Install
-## CLI
-Brew:
-```bash
-brew install pg-schema-diff
+What the plan shows:
+
+- The index is built `CONCURRENTLY`, so writes continue. It is marked
+  `INDEX_BUILD` because the build uses CPU and takes time.
+- Dropping the column is marked `DELETES_DATA`. Nothing destructive runs unless
+  you allow it.
+- The foreign key is added `NOT VALID` and validated in a second statement, so
+  the table is not locked for a scan.
+- Each statement has its own statement and lock timeout.
+
+`pgmp apply` runs the same plan, and refuses it until you allow the hazards:
+
 ```
-Go toolchain:
-```bash
-go install github.com/stripe/pg-schema-diff/cmd/pg-schema-diff@latest
+$ pgmp apply --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir ./schema
+...
+Error: prohibited hazards found
+These hazards must be allowed via the allow-hazards flag, e.g., --allow-hazards DELETES_DATA,INDEX_BUILD
+Prohibited hazards in the following statements:
+- Statement 1: INDEX_BUILD
+- Statement 2: DELETES_DATA
 ```
+
+## Features
+
+### What it manages
+
+- Schemas, extensions (create, drop, upgrade), enums, composite types and
+  domains.
+- Tables: columns, defaults, identity columns, generated columns (stored, and
+  virtual on PostgreSQL 18), collations, nullability, type changes, logged and
+  unlogged tables, replica identity, storage parameters, row-level security
+  settings.
+- Indexes (ordinary, unique, partial, expression, hash), primary keys and unique
+  constraints, check constraints, foreign keys.
+- Sequences: standalone, serial and identity.
+- Functions and procedures (SQL, PL/pgSQL and SQL-standard `BEGIN ATOMIC`
+  bodies), triggers (including constraint triggers and their enabled state),
+  row-level security policies.
+- Views and materialized views, with their indexes and populated state.
+- Comments on all of these.
+- Privileges, default privileges and ownership.
+
+### How it keeps the database online
+
+- Indexes are built and dropped `CONCURRENTLY`.
+- A changed index is replaced online: the new one is built before the old one
+  is dropped, so queries always have an index behind them. New indexes are
+  always built before old ones are dropped.
+- Primary keys and unique constraints are attached to an index built
+  concurrently.
+- Check constraints and foreign keys are added `NOT VALID` and validated
+  separately.
+- `NOT NULL` is added through a temporary check constraint, so the table is not
+  locked for a scan.
+- Views, functions and procedures are replaced in place when PostgreSQL allows;
+  generated column expressions are changed in place.
+- Every statement carries a statement timeout and a lock timeout, so a
+  statement that cannot get its lock fails fast instead of queueing behind a
+  long query. Both can be changed per statement.
+
+See [Online migration techniques and statement timeouts](docs/online-migration-techniques-and-statement-timeouts.md).
+
+### How it keeps a plan safe and correct
+
+- **Hazards.** Twelve hazard types mark every statement that can lock a table,
+  lose data, change access or degrade performance. `apply` runs a plan only
+  with the hazards you allow. See [Migration hazards](docs/migration-hazards-what-each-type-means-and-when-a-plan-carries-it.md).
+- **Validation.** Before a plan is returned, PGMP runs it on a temporary copy
+  of your current schema and compares the result with your target. A plan that
+  does not reach the target is an error, not a plan. The bodies of the routines
+  a plan creates are checked at the same time. See
+  [How a plan is validated](docs/how-a-plan-is-validated-against-a-temporary-database-and-what-validation-proves.md).
+- **Dependency order.** Statements are ordered by what depends on what, so
+  tables, types, functions, views and policies are created and dropped in an
+  order PostgreSQL accepts.
+- **Refusals instead of guesses.** A migration that cannot be done safely is
+  refused with an error that names the object. See
+  [Migrations the tool refuses](docs/migrations-the-tool-refuses-and-the-limits-of-ordering-and-re-creation.md).
+- **Plans that converge.** A definition PostgreSQL prints is read back so that
+  the object created from it is the same object, and the next plan is empty. See
+  [Expressions that parse back](docs/expressions-that-parse-back-into-the-object-they-were-read-from.md).
+- **Your own statements.** `--insert-statement` puts a statement of yours into
+  the plan; it is marked `IS_USER_GENERATED`.
+- **Three output formats.** `sql` (a runnable script), `pretty` (for reading)
+  and `json` (for pipelines).
+
+### Privileges and ownership
+
+- `GRANT` and `REVOKE` for tables, views, materialized views, columns, schemas,
+  routines, sequences, types and domains, with grant options.
+- Schema-scoped default privileges (`ALTER DEFAULT PRIVILEGES … IN SCHEMA`).
+- Ownership (`OWNER TO`).
+- A new object is compared with what PostgreSQL gives it on creation: the class
+  default plus the default privileges of its schema for the role that applies
+  the plan. A `REVOKE` you declare over such a grant is part of the plan.
+
+See [Privileges, default privileges and ownership](docs/privileges-default-privileges-and-ownership-what-is-planned-and-what-a-new-object-starts-with.md).
+
+### Functions, views and types with their dependents
+
+- A function, procedure, type, domain, view or materialized view that has to be
+  dropped and created again is re-created together with everything that
+  depends on it, keeping grants, owners and comments.
+- Views whose columns stay compatible are replaced in place. A table, view or
+  materialized view can become another kind under the same name.
+- Materialized views come back populated and with their indexes.
+- Table check constraints that call functions, policies that name functions and
+  relations, and column defaults that call functions are ordered against what
+  they use.
+
+See [Functions, procedures, types and the objects that depend on them](docs/functions-procedures-types-and-the-objects-that-depend-on-them.md),
+[Views, materialized views and relations that change kind](docs/views-materialized-views-and-relations-that-change-kind.md),
+[Check constraints that call functions](docs/check-constraints-that-call-functions-ordering-and-the-correctness-hazard.md),
+[Row-level security policies](docs/row-level-security-policies-how-they-are-ordered-and-changed.md) and
+[Generated columns](docs/generated-columns-how-a-changed-expression-is-planned-and-when-it-is-refused.md).
+
+### Drift detection
+
+- A plan is the difference between the database as it is and the schema you
+  declared, so a change made by hand (an owner, a grant, a comment, a trigger
+  disabled, a materialized view emptied) shows up as a statement. An empty plan
+  means the database matches.
+- Every plan carries a hash of the schema it was made from, to refuse a plan
+  that was made for a database that has changed since.
+
+See [Detecting drift](docs/detecting-drift-between-a-database-and-its-declared-schema.md).
+
+## Install
+
+Command line, with the Go toolchain:
+
+```
+go install github.com/dilame/postgres-migration-planner/cmd/pgmp@latest
+```
+
+From a clone of the repository:
+
+```
+go build -o pgmp ./cmd/pgmp
+```
+
+Library:
+
+```
+go get github.com/dilame/postgres-migration-planner@latest
+```
+
+PGMP needs a PostgreSQL server where it may create temporary databases. See
+[Temporary databases](docs/temporary-databases-what-the-tool-creates-on-your-server-and-how-to-clean-up.md).
+
+## Command line
+
+Start a schema directory from an existing database:
+
+```
+mkdir -p schema
+pgmp dump --dsn "postgres://postgres:postgres@localhost:5432/shop" > schema/schema.sql
+```
+
+Edit the files, then look at the plan and apply it:
+
+```
+pgmp plan  --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir schema
+pgmp apply --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir schema --allow-hazards INDEX_BUILD
+```
+
+Setting the `PGPASSWORD` environment variable overrides the password in the
+connection string and is recommended. Commands: `plan` (alias `diff`), `apply`,
+`dump`, `version`. Every flag and output format is in the
+[command line reference](docs/command-line-reference-commands-flags-and-output-formats.md).
+
 ## Library
-```bash
-go get -u github.com/stripe/pg-schema-diff@latest
-```
-# Using CLI
-## 1. Apply schema to fresh database
-Create a directory to hold your schema files. Then, generate sql files and place them into a schema dir.
-```bash
-mkdir schema
-echo "CREATE TABLE foobar (id int);" > schema/foobar.sql
-echo "CREATE TABLE bar (id varchar(255), message TEXT NOT NULL);" > schema/bar.sql
-```
 
-Apply the schema to a fresh database. [The connection string spec can be found here](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING).
-Setting the `PGPASSWORD` env var will override any password set in the connection string and is recommended.
-```bash
-pg-schema-diff apply --from-dsn "postgres://postgres:postgres@localhost:5432/postgres" --to-dir schema
-```
-
-Alternatively, if you have an existing database, you can dump its schema to use as a starting point:
-```bash
-mkdir -p schema && pg-schema-diff dump --dsn "postgres://postgres:postgres@localhost:5432/postgres" > schema/schema.sql
-```
-
-## 2. Updating schema
-Update the SQL file(s)
-```bash
-echo "CREATE INDEX message_idx ON bar(message)" >> schema/bar.sql
-```
-
-Apply the schema. Any hazards in the generated plan must be approved
-```bash
-pg-schema-diff apply --from-dsn "postgres://postgres:postgres@localhost:5432/postgres" --to-dir schema --allow-hazards INDEX_BUILD
-```
-
-# Using Library
-Docs to use the library can be found [here](https://pkg.go.dev/github.com/stripe/pg-schema-diff). Check out [the CLI](https://github.com/stripe/pg-schema-diff/tree/main/cmd/pg-schema-diff)
-for an example implementation with the library
-
-## 1. Generating plan
 ```go
-// The tempDbFactory is used in plan generation to extract the new schema and validate the plan
-tempDbFactory, err := tempdb.NewOnInstanceFactory(ctx, func(ctx context.Context, dbName string) (*sql.DB, error) {
-	copiedConfig := connConfig.Copy()
-	copiedConfig.Database = dbName
-	return openDbWithPgxConfig(copiedConfig)
-})
+target, err := diff.DirSchemaSource([]string{"./schema"})
 if err != nil {
-	panic("Generating the TempDbFactory failed")
+	return err
 }
-defer tempDbFactory.Close()
-// Generate the migration plan
-plan, err := diff.Generate(ctx, diff.DBSchemaSource(connPool), diff.DDLSchemaSource(ddl),
+plan, err := diff.Generate(ctx, diff.DBSchemaSource(db), target,
 	diff.WithTempDbFactory(tempDbFactory),
-	diff.WithDataPackNewTables(),
 )
-if err != nil {
-	panic("Generating the plan failed")
-}	
 ```
 
-## 2. Applying plan
-We leave plan application up to the user. For example, you might want to take out a session-level advisory lock if you are 
-concerned about concurrent migrations on your database. You might also want a second user to approve the plan
-before applying it.
+You apply the plan yourself, so you can take a lock, ask for approval or store
+the plan first. See [Using the Go library](docs/using-the-go-library-to-generate-review-and-apply-plans.md)
+for a complete program, and
+[pkg.go.dev](https://pkg.go.dev/github.com/dilame/postgres-migration-planner)
+for the reference.
 
-Example apply:
-```go
-for _, stmt := range plan.Statements {
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION statement_timeout = %d", stmt.Timeout.Milliseconds())); err != nil {
-		panic(fmt.Sprintf("setting statement timeout: %s", err))
-	}
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_timeout = %d", stmt.LockTimeout.Milliseconds())); err != nil {
-		panic(fmt.Sprintf("setting lock timeout: %s", err))
-	}
-	if _, err := conn.ExecContext(ctx, stmt.ToSQL()); err != nil {
-		panic(fmt.Sprintf("executing migration statement. the database maybe be in a dirty state: %s: %s", stmt, err))
-	}
-}
-```
+## Supported PostgreSQL versions
 
-# Supported Postgres versions
-Supported: 14, 15, 16, 17, 18
-Unsupported: <= 13  are not supported. Use at your own risk.
+PostgreSQL 14, 15, 16, 17 and 18. Every version is tested in CI. Versions 13 and
+older are not supported. A few features need a recent version: changing the
+expression of a generated column in place needs 17, and virtual generated
+columns need 18.
 
-Partitioned tables are explicitly not supported: a plan against a schema that contains a
-partitioned table or one of its partitions fails with a "partitioned tables are not supported"
-error. The fork does not carry partition support, and its tests check that refusal instead of
-partition behaviour.
+## Limits
 
-# Unsupported migrations
-An abridged list of unsupported migrations:
-- Partitioned tables and their partitions
-- Types (Only enums and domains are currently supported)
-- Renaming. The diffing library relies on names to identify the old and new versions of a table, index, etc. If you rename
-an object, it will be treated as a drop and an add
-- A check constraint, a generated column, an index or a domain's check constraint that calls a function the plan drops. A function is dropped when its signature changes or
-when it has to be re-created (a changed result type or a removed parameter default, for instance), and PostgreSQL refuses the drop while anything calls it.
-Views, materialized views, SQL-standard function bodies, policies, column defaults and triggers that call it are re-created
-around it with their grants, owners, comments and other state. The four above are deliberately not:
-re-adding a constraint validates every row of its table (a domain's, of every table that uses the domain), re-creating a
-generated column rewrites its table, and rebuilding an index takes as long as the table is large and
-leaves queries without it in between. The plan fails instead, naming the function and the object.
-A check constraint that the plan drops, or changes to stop calling the function, does not block it.
-- A generated column whose expression changes and that `SET EXPRESSION` cannot change: on PostgreSQL 16 and earlier, and
-a virtual column of a table that has a check constraint before the plan. The same goes for a generated column whose type
-changes, and for a column that becomes generated, stops being generated, or changes between stored and virtual. The plan
-fails and names the column: re-creating it would take every index, constraint, view, routine, policy and grant on it along. PostgreSQL also
-refuses to change a virtual column of a table in a publication; the plan does not see publications, so that fails when the
-plan is applied
-- A procedure around a function the plan drops. A procedure whose `BEGIN ATOMIC` body or parameter default calls the
-function is not re-created, so the plan fails validation at the `DROP FUNCTION`
-- Removing the default of a procedure's parameter. The procedure is planned as a `CREATE OR REPLACE`, which PostgreSQL
-refuses, so the plan fails validation
-- Changing the type of the default of a polymorphic function parameter, for instance `x anyelement DEFAULT 1` to
-`DEFAULT 'a'::text`. The function is planned as a `CREATE OR REPLACE`, which PostgreSQL refuses, so the plan fails validation
-- An identity column whose sequence has a name of its own (`SEQUENCE NAME`). The plan does not name the sequence, so it fails
-validation
+- **Partitioned tables and their partitions are refused.**
+- **Renaming** an object is a drop and an add.
+- A plan is applied statement by statement, not in one transaction. If a
+  statement fails, the earlier ones stay applied.
+- **Not in the model** (never planned, never compared): roles, rules,
+  aggregates, extended statistics, publications, collations and event
+  triggers.
+- Some migrations are refused or fail validation; the list is in the documents
+  below.
 
-# What a plan does not see
-The schema model does not hold the following, so neither the plan nor its validation reports a difference in them. Compare
-them by other means.
+See [Migrations the tool refuses](docs/migrations-the-tool-refuses-and-the-limits-of-ordering-and-re-creation.md)
+and [What a plan does not see](docs/what-a-plan-does-not-see-and-which-objects-the-schema-model-does-not-hold.md).
 
-Planned as something else, and accepted:
-- An `EXCLUDE` constraint. Only its index is planned, as an ordinary index that enforces nothing
-- A check constraint that is `NOT ENFORCED`. It is planned as `NOT VALID`, which PostgreSQL enforces for new rows
+## Contributing
 
-Left out of the plan:
-- Extended statistics (`CREATE STATISTICS`)
-- A column's `STORAGE`, `COMPRESSION` and statistics target (`SET STATISTICS`)
-- Rules (`CREATE RULE`)
-- Aggregates
-- The default of a view's column
-- A comment on a domain's constraint
-- Publications
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-# Contributing
-This project is in its early stages. We appreciate all the feature/bug requests we receive, but we have limited cycles
-to review direct code contributions at this time. See [Contributing](CONTRIBUTING.md) to learn more.
+## License
+
+MIT. See [LICENSE.md](LICENSE.md). Parts of this project derive from
+pg-schema-diff by Stripe, Inc., used under the MIT license.
+
+PostgreSQL and Postgres are trademarks of the PostgreSQL Community Association
+of Canada. This project is not affiliated with or endorsed by it.

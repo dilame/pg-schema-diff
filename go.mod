@@ -1,4 +1,4 @@
-module github.com/stripe/pg-schema-diff
+module github.com/dilame/postgres-migration-planner
 
 go 1.25.5
 

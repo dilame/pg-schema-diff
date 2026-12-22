@@ -1,10 +1,10 @@
-# pg-schema-diff
+# Postgres Migration Planner (PGMP)
 
-A declarative schema migration tool for PostgreSQL that computes the difference between two database schemas and generates minimal, optimized SQL to migrate from one to the other with zero-downtime where possible.
+A declarative schema migration tool for PostgreSQL. It reads the schema you declare and the database as it is, and plans the SQL that takes the database to the declaration, keeping it online where PostgreSQL allows. The command is `pgmp`.
 
 ## Project Overview
 
-**Problem Solved**: Developers declare their desired database schema in DDL files, and pg-schema-diff automatically generates safe, optimized migration SQL that minimizes downtime and locks.
+**Problem Solved**: Developers declare their desired database schema in DDL files, and the tool automatically generates safe, optimized migration SQL that minimizes downtime and locks.
 
 **Key Features**:
 - Computes diffs between schemas (DDL files, databases, or directories)
@@ -15,7 +15,7 @@ A declarative schema migration tool for PostgreSQL that computes the difference 
 ## Directory Structure
 
 ```
-cmd/pg-schema-diff/     # CLI entry point (Cobra-based)
+cmd/pgmp/               # CLI entry point (Cobra-based)
 ├── plan_cmd.go         # 'plan' subcommand - generates migration SQL
 ├── apply_cmd.go        # 'apply' subcommand - applies migrations
 ├── flags.go            # Flag parsing and DB connection handling
@@ -30,10 +30,12 @@ pkg/                    # Public API packages
 internal/               # Internal implementation
 ├── schema/             # Complete schema representation types (schema.go is 46KB)
 ├── queries/            # SQL queries via sqlc for schema introspection
-├── migration_acceptance_tests/  # Comprehensive test suite (24 test files)
+├── migration_acceptance_tests/  # Comprehensive test suite 
 ├── pgengine/           # Postgres engine management for tests
 ├── pgdump/             # pg_dump integration
 ├── graph/              # Dependency graph for statement ordering
+
+docs/                   # Behaviour rules: what a plan does, refuses and cannot see
 ```
 
 ## Key Packages
@@ -103,14 +105,14 @@ acceptanceTestCase{
 
 ### Running Tests with Docker
 ```bash
-docker build -f build/Dockerfile.test --build-arg PG_MAJOR=15 -t pg-schema-diff-test .
-docker run pg-schema-diff-test
+docker build -f build/Dockerfile.test --build-arg PG_VERSION=15 -t pgmp-test-runner .
+docker run pgmp-test-runner
 ```
 
 ## Key Concepts
 
 ### Migration Hazards
-Operations are flagged with hazard types:
+Operations are flagged with hazard types (all twelve are listed in `docs/migration-hazards-what-each-type-means-and-when-a-plan-carries-it.md`):
 - `MigrationHazardTypeAcquiresAccessExclusiveLock`: Full table lock
 - `MigrationHazardTypeDeletesData`: Potential data loss
 - `MigrationHazardTypeIndexBuild`: Performance impact during build
@@ -142,31 +144,31 @@ type Statement struct {
 
 ```bash
 # Generate migration plan (from database to DDL files)
-pg-schema-diff plan \
+pgmp plan \
     --from-dsn "postgres://user:pass@localhost:5432/mydb" \
     --to-dir ./schema
 
 # Generate plan between two databases
-pg-schema-diff plan \
+pgmp plan \
     --from-dsn "postgres://..." \
     --to-dsn "postgres://..."
 
 # Apply migration (requires hazard approval)
-pg-schema-diff apply \
+pgmp apply \
     --from-dsn "postgres://user:pass@localhost:5432/mydb" \
     --to-dir ./schema \
     --allow-hazards INDEX_BUILD,ACQUIRES_ACCESS_EXCLUSIVE_LOCK
 
 # Output formats: sql (default), json, pretty
-pg-schema-diff plan --from-dsn "..." --to-dir ./schema --output-format json
+pgmp plan --from-dsn "..." --to-dir ./schema --output-format json
 ```
 
 ## Library Usage
 
 ```go
 import (
-    "github.com/stripe/pg-schema-diff/pkg/diff"
-    "github.com/stripe/pg-schema-diff/pkg/tempdb"
+    "github.com/dilame/postgres-migration-planner/pkg/diff"
+    "github.com/dilame/postgres-migration-planner/pkg/tempdb"
 )
 
 // Create temp database factory for plan validation

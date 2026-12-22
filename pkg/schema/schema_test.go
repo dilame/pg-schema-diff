@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/internal/pgengine"
+	internalschema "github.com/dilame/postgres-migration-planner/internal/schema"
+	"github.com/dilame/postgres-migration-planner/pkg/schema"
 	"github.com/stretchr/testify/suite"
-	"github.com/stripe/pg-schema-diff/internal/pgengine"
-	internalschema "github.com/stripe/pg-schema-diff/internal/schema"
-	"github.com/stripe/pg-schema-diff/pkg/schema"
 )
 
 type schemaTestSuite struct {

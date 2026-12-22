@@ -91,7 +91,7 @@ func (suite *cmdTestSuite) TestPlanCmd() {
 		{
 			name:              "no postgres server provided",
 			args:              []string{"--from-dir", "some-dir", "--to-dir", "some-other-dir"},
-			expectErrContains: []string{"at least one Postgres server"},
+			expectErrContains: []string{"at least one PostgreSQL server"},
 		},
 		{
 			name: "sql output format",

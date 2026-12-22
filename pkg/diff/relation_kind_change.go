@@ -1,7 +1,7 @@
 package diff
 
 import (
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 // Tables, views and materialized views share one namespace. A relation that becomes another kind

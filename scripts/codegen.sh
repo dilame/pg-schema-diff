@@ -1,4 +1,4 @@
 #!/bin/sh
 
-docker build -t pg-schema-diff-code-gen-runner -f ./build/Dockerfile.codegen .
-docker run --rm -v $(pwd):/pg-schema-diff -w /pg-schema-diff  pg-schema-diff-code-gen-runner
+docker build -t pgmp-code-gen-runner -f ./build/Dockerfile.codegen .
+docker run --rm -v $(pwd):/pgmp -w /pgmp  pgmp-code-gen-runner

@@ -3,8 +3,8 @@ package diff
 import (
 	"fmt"
 
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 	"github.com/google/go-cmp/cmp"
-	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 type procedureSQLVertexGenerator struct {
@@ -57,7 +57,7 @@ func (p procedureSQLVertexGenerator) Add(s schema.Procedure) (partialSQLGraph, e
 		routine:     &s.SchemaQualifiedName,
 		Hazards: []MigrationHazard{{
 			Type: MigrationHazardTypeHasUntrackableDependencies,
-			Message: "Dependencies of procedures are not tracked by Postgres. " +
+			Message: "Dependencies of procedures are not tracked by PostgreSQL. " +
 				"As a result, we cannot guarantee that this procedure's dependencies are ordered properly relative to " +
 				"this statement. For adds, this means you need to ensure that all objects this function depends on " +
 				"are added before this statement.",
@@ -94,7 +94,7 @@ func (p procedureSQLVertexGenerator) Delete(s schema.Procedure) (partialSQLGraph
 
 	// Run before all tables have been added/altered, since a procedure might query a table. This does not work for columns
 	// being dropped because column drops are not "trackable" from external SQL generators until
-	// https://github.com/stripe/pg-schema-diff/issues/131 is fully implemented.
+	// https://github.com/dilame/postgres-migration-planner/issues/131 is fully implemented.
 	for _, t := range p.newSchema.Tables {
 		deps = append(deps, mustRun(buildProcedureVertexId(s.SchemaQualifiedName, diffTypeDelete)).after(buildTableVertexId(t.SchemaQualifiedName, diffTypeAddAlter)))
 	}
@@ -124,7 +124,7 @@ func (p procedureSQLVertexGenerator) Delete(s schema.Procedure) (partialSQLGraph
 				LockTimeout: lockTimeoutDefault,
 				Hazards: []MigrationHazard{{
 					Type: MigrationHazardTypeHasUntrackableDependencies,
-					Message: "Dependencies of procedures are not tracked by Postgres. " +
+					Message: "Dependencies of procedures are not tracked by PostgreSQL. " +
 						"As a result, we cannot guarantee that this procedure's dependencies are ordered properly relative to " +
 						"this statement. For drops, this means you need to ensure that all objects this function depends on " +
 						"are dropped after this statement.",

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 	"github.com/google/go-cmp/cmp"
-	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 // domainSQLVertexGenerator handles `CREATE DOMAIN`, `DROP DOMAIN` and `ALTER DOMAIN` for

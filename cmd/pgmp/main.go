@@ -8,8 +8,8 @@ import (
 
 func buildRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:   "pg-schema-diff",
-		Short: "Diff two Postgres schemas and generate the SQL to get from one to the other",
+		Use:   "pgmp",
+		Short: "Plan PostgreSQL migrations from a declared schema",
 	}
 	rootCmd.AddCommand(buildPlanCmd())
 	rootCmd.AddCommand(buildApplyCmd())

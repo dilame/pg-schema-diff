@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/internal/util"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/internal/util"
 )
 
 func TestNoOpCloser(t *testing.T) {

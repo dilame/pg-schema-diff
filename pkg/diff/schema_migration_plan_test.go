@@ -3,10 +3,10 @@ package diff
 import (
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 	"github.com/kr/pretty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 type schemaMigrationPlanTestCase struct {
@@ -21,7 +21,7 @@ type schemaMigrationPlanTestCase struct {
 // schemaMigrationPlanTestCases -- these test cases assert the exact migration plan that is expected
 // to be generated when migrating from the oldSchema to the newSchema.
 //
-// Most test cases should be added to //pg-schema-diff/internal/migration_acceptance_test_cases (acceptance
+// Most test cases should be added to internal/migration_acceptance_tests (acceptance
 // tests) instead of here.
 //
 // The acceptance tests actually fetch the old/new schemas; run the migration; and validate the migration

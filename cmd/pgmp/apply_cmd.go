@@ -7,16 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/log"
 	"github.com/jackc/pgx/v4"
 	"github.com/spf13/cobra"
-	"github.com/stripe/pg-schema-diff/pkg/diff"
-	"github.com/stripe/pg-schema-diff/pkg/log"
 )
 
 func buildApplyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Migrate your database to the match the inputted schema (apply the schema to the database)",
+		Short: "Migrate your database to match the inputted schema (apply the schema to the database)",
 	}
 
 	connFlags := createConnectionFlags(cmd, "from-", " The database to migrate")
@@ -111,7 +111,7 @@ func failIfHazardsNotAllowed(plan diff.Plan, allowedHazardsTypesStrs []string) e
 
 	}
 	if len(disallowedHazardMsgs) > 0 {
-		return fmt.Errorf("prohited hazards found\n"+
+		return fmt.Errorf("prohibited hazards found\n"+
 			"These hazards must be allowed via the allow-hazards flag, e.g., --allow-hazards %s\n"+
 			"Prohibited hazards in the following statements:\n%s",
 			strings.Join(getHazardTypes(plan), ","),

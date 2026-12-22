@@ -12,9 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Build Docker image
-        run: docker build -t pg-schema-diff-lint-runner -f ./build/Dockerfile.lint .
+        run: docker build -t pgmp-lint-runner -f ./build/Dockerfile.lint .
       - name: Run lint
-        run: docker run pg-schema-diff-lint-runner
+        run: docker run pgmp-lint-runner
   # The "lint" job will lint go (and SQL). The "go_lint" job will also lint go but adds comments to the PR on the lines
   # containing the linting errors
   go_lint:

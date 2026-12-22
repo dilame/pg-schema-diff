@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 type MigrationHazardType = string

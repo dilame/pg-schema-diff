@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/stripe/pg-schema-diff/pkg/diff"
-	"github.com/stripe/pg-schema-diff/pkg/tempdb"
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/tempdb"
 )
 
 // A policy the plan re-creates must not be absent from its table longer than the re-creation
