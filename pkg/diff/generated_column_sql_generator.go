@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/stripe/pg-schema-diff/internal/schema"
 )
@@ -29,16 +30,30 @@ func expressionChangedColumns(diff tableDiff) []schema.Column {
 	return columns
 }
 
-// setExpressionStatement changes the expression of a generated column in place. PostgreSQL rebuilds
+// expressionChangedVirtualColumns returns the virtual ones of expressionChangedColumns.
+func expressionChangedVirtualColumns(diff tableDiff) []schema.Column {
+	return slices.DeleteFunc(expressionChangedColumns(diff), func(c schema.Column) bool {
+		return c.GeneratedColumnType != schema.GeneratedColumnTypeVirtual
+	})
+}
+
+// rewritesStoredColumn reports whether the plan changes the expression of a stored column of the table.
+func rewritesStoredColumn(diff tableDiff) bool {
+	return slices.ContainsFunc(expressionChangedColumns(diff), func(c schema.Column) bool {
+		return c.GeneratedColumnType == schema.GeneratedColumnTypeStored
+	})
+}
+
+// setExpressionStatements change the expression of a generated column in place. PostgreSQL rebuilds
 // the column's indexes and rechecks its constraints itself, and views, policies, routines and grants
-// stay as they are.
+// stay as they are. It removes the column's statistics, so those of a stored column are collected again.
 //
 // Where PostgreSQL cannot do that, the plan fails and names the column. Dropping the column and adding
 // it again would take every object that reads it, its grants and its place in the table with it, so a
 // plan does not slip that in behind a changed expression.
-func (csg *columnSQLVertexGenerator) setExpressionStatement(column schema.Column) (Statement, error) {
-	refuse := func(reason string) (Statement, error) {
-		return Statement{}, fmt.Errorf("changing the generation expression of column %s of table %s: %s, "+
+func (csg *columnSQLVertexGenerator) setExpressionStatements(column schema.Column) ([]Statement, error) {
+	refuse := func(reason string) ([]Statement, error) {
+		return nil, fmt.Errorf("changing the generation expression of column %s of table %s: %s, "+
 			"and a plan does not re-create the column with everything that depends on it: %w",
 			schema.EscapeIdentifier(column.Name), csg.tableName.GetFQEscapedName(), reason, ErrNotImplemented)
 	}
@@ -55,19 +70,20 @@ func (csg *columnSQLVertexGenerator) setExpressionStatement(column schema.Column
 		Timeout:     statementTimeoutDefault,
 		LockTimeout: lockTimeoutDefault,
 	}
-	switch {
-	case !isVirtual:
+	if !isVirtual {
 		stmt.Hazards = []MigrationHazard{{
 			Type: MigrationHazardTypeAcquiresAccessExclusiveLock,
 			Message: "This will completely lock the table while every row is re-written with the new value " +
 				"and the column's indexes are rebuilt. The duration scales with the size of your data.",
 		}}
-	case !column.IsNullable:
+		return []Statement{stmt, csg.analyzeStatement(column)}, nil
+	}
+	if !column.IsNullable {
 		stmt.Hazards = []MigrationHazard{{
 			Type: MigrationHazardTypeAcquiresAccessExclusiveLock,
 			Message: "This will completely lock the table while every row is read to check that the new " +
 				"expression is not null. The duration scales with the size of your data.",
 		}}
 	}
-	return stmt, nil
+	return []Statement{stmt}, nil
 }

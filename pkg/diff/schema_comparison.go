@@ -22,6 +22,17 @@ func compareSchemas(migrated, target schema.Schema, planOptions *planOptions) st
 func schemaComparisonOptions(planOptions *planOptions) cmp.Options {
 	options := cmp.Options{
 		cmpopts.EquateEmpty(),
+		// The session and the server a schema was read from, not the schema: the target may come from others.
+		cmpopts.IgnoreFields(schema.Schema{}, "ApplyingRole", "ServerVersionNum"),
+		// The printed definition names an output column that the definition it was created from left
+		// unnamed, so it changes when an object is created from it. The canonical one does not, and is
+		// compared.
+		cmpopts.IgnoreFields(schema.Function{}, "FunctionDef"),
+		cmpopts.IgnoreFields(schema.View{}, "ViewDefinition"),
+		cmpopts.IgnoreFields(schema.MaterializedView{}, "ViewDefinition"),
+		// Validation re-creates every index as a valid one (see setSchemaForEmptyDatabase), so the migrated
+		// schema has no invalid index to compare.
+		cmpopts.IgnoreFields(schema.Index{}, "IsInvalid"),
 		// How a column added to existing rows is stored, not what it is.
 		cmpopts.IgnoreFields(schema.Column{}, "HasMissingValOptimization"),
 		// What an object depends on is read from the catalog in no particular order.

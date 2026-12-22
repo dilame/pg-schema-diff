@@ -43,14 +43,19 @@ feature areas on top of it:
   expression is planned in place, `ALTER COLUMN … SET EXPRESSION`, before a
   `NOT NULL` or a check constraint that needs the new values and after dropping
   one that needs the old. PostgreSQL rewrites the table for a stored column and
-  rebuilds its indexes in the same statement. Where PostgreSQL cannot do it in
+  rebuilds its indexes in the same statement, so a unique index of that table that
+  the plan drops or replaces is dropped before it; a replaced one is missing until
+  the new one is built. The column's statistics are collected again after it. Where PostgreSQL cannot do it in
   place, the plan is refused (see [Unsupported migrations](#unsupported-migrations))
-- Plan validation compares the migrated schema with the target schema itself, and
-  not only by planning from one to the other: a difference the generator has no
-  statement for fails the plan instead of passing unnoticed. Two differences are
-  left out, because a plan ignores them on purpose: the order of a table's
-  columns, unless the plan respects it, and how the default of an added column is
-  stored for the rows that were there before it
+- Plan validation applies the plan to a copy of the current schema and compares
+  the result with the target schema as it was read from its source. The generator
+  has no part in the comparison, so a difference it has no statement for, or loses
+  when it creates an object, fails the plan. Left out are the order of a table's
+  columns, unless the plan respects it; how the default of an added column is
+  stored for the rows that were there before it; whether an index is invalid;
+  privileges, whose statements validation does not run; and the printed text of a
+  function or a view, whose canonical form is compared. Validation sees only what
+  the schema model holds (see [What a plan does not see](#what-a-plan-does-not-see))
 - Drop-and-recreate of functions whose signature or `BEGIN ATOMIC` body is
   affected by a change (changed result type, a parameter that lost its default,
   altered referenced columns, recreated composite types or domains), or whose
@@ -379,9 +384,9 @@ generated column rewrites its table, and rebuilding an index takes as long as th
 leaves queries without it in between. The plan fails instead, naming the function and the object.
 A check constraint that the plan drops, or changes to stop calling the function, does not block it.
 - A generated column whose expression changes and that `SET EXPRESSION` cannot change: on PostgreSQL 16 and earlier, and
-a virtual column of a table with a check constraint, whether the constraint was there or the plan adds it. The same goes for
-a column that becomes generated, stops being generated, or changes between stored and virtual. The plan fails and names the
-column: re-creating it would take every index, constraint, view, routine, policy and grant on it along. PostgreSQL also
+a virtual column of a table that has a check constraint before the plan. The same goes for a generated column whose type
+changes, and for a column that becomes generated, stops being generated, or changes between stored and virtual. The plan
+fails and names the column: re-creating it would take every index, constraint, view, routine, policy and grant on it along. PostgreSQL also
 refuses to change a virtual column of a table in a publication; the plan does not see publications, so that fails when the
 plan is applied
 - A procedure around a function the plan drops. A procedure whose `BEGIN ATOMIC` body or parameter default calls the
@@ -390,6 +395,25 @@ function is not re-created, so the plan fails validation at the `DROP FUNCTION`
 refuses, so the plan fails validation
 - Changing the type of the default of a polymorphic function parameter, for instance `x anyelement DEFAULT 1` to
 `DEFAULT 'a'::text`. The function is planned as a `CREATE OR REPLACE`, which PostgreSQL refuses, so the plan fails validation
+- An identity column whose sequence has a name of its own (`SEQUENCE NAME`). The plan does not name the sequence, so it fails
+validation
+
+# What a plan does not see
+The schema model does not hold the following, so neither the plan nor its validation reports a difference in them. Compare
+them by other means.
+
+Planned as something else, and accepted:
+- An `EXCLUDE` constraint. Only its index is planned, as an ordinary index that enforces nothing
+- A check constraint that is `NOT ENFORCED`. It is planned as `NOT VALID`, which PostgreSQL enforces for new rows
+
+Left out of the plan:
+- Extended statistics (`CREATE STATISTICS`)
+- A column's `STORAGE`, `COMPRESSION` and statistics target (`SET STATISTICS`)
+- Rules (`CREATE RULE`)
+- Aggregates
+- The default of a view's column
+- A comment on a domain's constraint
+- Publications
 
 # Contributing
 This project is in its early stages. We appreciate all the feature/bug requests we receive, but we have limited cycles
