@@ -84,5 +84,6 @@ If more than one pattern matches, the last one wins.
 ## Statements of your own
 
 `--insert-statement 'index=1 statement="SELECT pg_sleep(5)" timeout=5s lock_timeout=1s'`
-puts a statement of your own at a position in the plan. It carries the
+makes a statement of your own the first statement of the plan (the position
+counts from 1). It carries the
 `IS_USER_GENERATED` hazard.

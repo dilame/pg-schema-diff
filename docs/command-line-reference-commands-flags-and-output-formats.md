@@ -50,7 +50,7 @@ pgmp plan --from-dsn "postgres://…/prod" --to-dsn "postgres://…/staging"
 | `--disable-plan-validation` | Skip [validation](how-a-plan-is-validated-against-a-temporary-database-and-what-validation-proves.md). Routine bodies are then checked nowhere. |
 | `-t`, `--statement-timeout-modifier 'pattern="REGEX" timeout=DURATION'` | Set the statement timeout of every statement the regular expression matches. Repeatable; the last match wins. |
 | `-l`, `--lock-timeout-modifier 'pattern="REGEX" timeout=DURATION'` | The same for the lock timeout. |
-| `-s`, `--insert-statement 'index=N statement="SQL" timeout=D lock_timeout=D'` | Insert a statement of your own at index N, counted from 0 as in the `sql` output. Repeatable. Carries `IS_USER_GENERATED`. |
+| `-s`, `--insert-statement 'index=N statement="SQL" timeout=D lock_timeout=D'` | Insert a statement of your own so that it becomes statement N of the printed plan. N counts from 1, as the statement numbers do; the number of statements plus one appends; 0 or a larger number is refused with the allowed range. Repeatable; each one is placed in the plan the earlier ones produced. Carries `IS_USER_GENERATED`. |
 
 Durations use Go syntax: `3s`, `5m`, `1h30m`.
 

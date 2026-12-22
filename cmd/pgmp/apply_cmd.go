@@ -179,3 +179,8 @@ func getHazardTypes(plan diff.Plan) []diff.MigrationHazardType {
 func getDisplayableStmtIdx(i int) int {
 	return i + 1
 }
+
+// getLibraryStmtIdx is the inverse of getDisplayableStmtIdx.
+func getLibraryStmtIdx(displayed int) int {
+	return displayed - 1
+}
