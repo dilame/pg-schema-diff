@@ -39,7 +39,18 @@ feature areas on top of it:
 - Re-creation of materialized views that come back populated and with their
   indexes, including plan validation of the populated state
 - Generated columns in the schema model, plan generation and validation:
-  `GENERATED ALWAYS AS … STORED` and PostgreSQL 18 `VIRTUAL`
+  `GENERATED ALWAYS AS … STORED` and PostgreSQL 18 `VIRTUAL`. A changed
+  expression is planned in place, `ALTER COLUMN … SET EXPRESSION`, before a
+  `NOT NULL` or a check constraint that needs the new values and after dropping
+  one that needs the old. PostgreSQL rewrites the table for a stored column and
+  rebuilds its indexes in the same statement. Where PostgreSQL cannot do it in
+  place, the plan is refused (see [Unsupported migrations](#unsupported-migrations))
+- Plan validation compares the migrated schema with the target schema itself, and
+  not only by planning from one to the other: a difference the generator has no
+  statement for fails the plan instead of passing unnoticed. Two differences are
+  left out, because a plan ignores them on purpose: the order of a table's
+  columns, unless the plan respects it, and how the default of an added column is
+  stored for the rows that were there before it
 - Drop-and-recreate of functions whose signature or `BEGIN ATOMIC` body is
   affected by a change (changed result type, a parameter that lost its default,
   altered referenced columns, recreated composite types or domains), or whose
@@ -367,6 +378,12 @@ re-adding a constraint validates every row of its table (a domain's, of every ta
 generated column rewrites its table, and rebuilding an index takes as long as the table is large and
 leaves queries without it in between. The plan fails instead, naming the function and the object.
 A check constraint that the plan drops, or changes to stop calling the function, does not block it.
+- A generated column whose expression changes and that `SET EXPRESSION` cannot change: on PostgreSQL 16 and earlier, and
+a virtual column of a table with a check constraint, whether the constraint was there or the plan adds it. The same goes for
+a column that becomes generated, stops being generated, or changes between stored and virtual. The plan fails and names the
+column: re-creating it would take every index, constraint, view, routine, policy and grant on it along. PostgreSQL also
+refuses to change a virtual column of a table in a publication; the plan does not see publications, so that fails when the
+plan is applied
 - A procedure around a function the plan drops. A procedure whose `BEGIN ATOMIC` body or parameter default calls the
 function is not re-created, so the plan fails validation at the `DROP FUNCTION`
 - Removing the default of a procedure's parameter. The procedure is planned as a `CREATE OR REPLACE`, which PostgreSQL

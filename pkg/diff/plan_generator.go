@@ -511,6 +511,11 @@ func clearSkippedPrivileges(s schema.Schema) schema.Schema {
 // but parses back into a flat OR. Comparing the migrated schema with the target as it was read from
 // its source would then report a difference where only the deparse differs. The target is therefore
 // put through the same cycle before the two are compared.
+//
+// The two are compared twice. A plan from one to the other says what is left in the terms of a
+// migration, but it is made by the generator under validation: a difference the generator has no
+// statement for is one it says nothing about here either. The schemas themselves are therefore compared
+// after it.
 func assertMigratedSchemaMatchesExpected(migratedSchema, expectedSchema schema.Schema, planOptions *planOptions) error {
 	// Clear privileges from both schemas since privilege statements are skipped during validation
 	// (roles don't exist in temp DB). We make copies to avoid modifying the original schemas.
@@ -528,6 +533,11 @@ func assertMigratedSchemaMatchesExpected(migratedSchema, expectedSchema schema.S
 			stmtsStrs = append(stmtsStrs, stmt.DDL)
 		}
 		return fmt.Errorf("validating plan failed. diff detected:\n%s", strings.Join(stmtsStrs, "\n"))
+	}
+
+	if differences := compareSchemas(migratedSchema, expectedSchema, planOptions); differences != "" {
+		return fmt.Errorf("validating plan failed. the migrated schema differs from the target schema "+
+			"in what the plan has no statement for:\n%s", differences)
 	}
 
 	return nil

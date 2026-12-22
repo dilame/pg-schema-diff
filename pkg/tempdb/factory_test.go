@@ -194,8 +194,9 @@ func (suite *onInstanceTempDbFactorySuite) TestCreate_CreateAndDropFlow() {
 		}
 	}
 	suite.Equal(internalschema.Schema{
-		ApplyingRole: "postgres",
-		NamedSchemas: []internalschema.NamedSchema{publicSchema},
+		ApplyingRole:     "postgres",
+		ServerVersionNum: serverVersionNum,
+		NamedSchemas:     []internalschema.NamedSchema{publicSchema},
 	}, schema)
 
 	// Drop database

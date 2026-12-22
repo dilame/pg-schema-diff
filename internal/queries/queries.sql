@@ -25,6 +25,9 @@ WHERE
 -- name: GetCurrentUser :one
 SELECT current_user::TEXT;
 
+-- name: GetServerVersionNum :one
+SELECT CURRENT_SETTING('server_version_num')::INT;
+
 -- name: GetSchemaPrivileges :many
 WITH parsed_acl AS (
     SELECT
