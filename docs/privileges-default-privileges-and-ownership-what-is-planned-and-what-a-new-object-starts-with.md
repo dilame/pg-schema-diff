@@ -13,10 +13,6 @@ database are part of its declared schema and drift in them shows up in a plan.
 - **Ownership** of schemas, tables, views, materialized views, sequences,
   functions, procedures and enums. A different owner in the target is planned
   as `OWNER TO`, and a new object is given its declared owner.
-- **Comments** (`COMMENT ON`) on schemas, extensions, tables, columns, views,
-  view columns, materialized views, indexes, constraints, sequences, functions,
-  procedures, triggers, policies, enums, composite types and their attributes,
-  and domains.
 
 On an object that already exists, every grant, revoke and ownership change
 carries the `AUTHZ_UPDATE` hazard, so `apply` refuses it until you allow it.

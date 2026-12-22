@@ -86,7 +86,7 @@ var (
 			},
 			expectedStatements: []Statement{
 				{
-					DDL:         "ALTER INDEX \"public\".\"some_idx\" RENAME TO \"pgschemadiff_tmpidx_some_idx_AAECAwQFRgeICQoLDA0ODw\"",
+					DDL:         "ALTER INDEX \"public\".\"some_idx\" RENAME TO \"pgmp_tmpidx_some_idx_AAECAwQFRgeICQoLDA0ODw\"",
 					Timeout:     statementTimeoutDefault,
 					LockTimeout: lockTimeoutDefault,
 				},
@@ -97,7 +97,7 @@ var (
 					Hazards:     []MigrationHazard{buildIndexBuildHazard()},
 				},
 				{
-					DDL:         "DROP INDEX CONCURRENTLY \"public\".\"pgschemadiff_tmpidx_some_idx_AAECAwQFRgeICQoLDA0ODw\"",
+					DDL:         "DROP INDEX CONCURRENTLY \"public\".\"pgmp_tmpidx_some_idx_AAECAwQFRgeICQoLDA0ODw\"",
 					Timeout:     statementTimeoutConcurrentIndexDrop,
 					LockTimeout: lockTimeoutDefault,
 					Hazards:     []MigrationHazard{buildIndexDroppedQueryPerfHazard()},

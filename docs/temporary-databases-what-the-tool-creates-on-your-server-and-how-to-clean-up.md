@@ -31,9 +31,13 @@ for validation. Each is dropped when its step ends.
 ## If the process is killed
 
 A killed process can leave a temporary database behind. They are small. To
-clean up, drop every database whose name starts with the temporary prefix;
-read its creation time from the metadata table to apply an age limit. The
-prefix, schema and table names are constants of the `tempdb` package
+clean up, drop every database whose name starts with `pgmp_tmp_`; read its
+creation time from the table `pgmp_tmp_metadata.metadata` to apply an age
+limit. Databases left by versions before the rename start with
+`pgschemadiff_tmp_`, and their metadata schema is that prefix followed by
+`metadata`.
+
+The prefix, schema and table names are constants of the `tempdb` package
 (`DefaultOnInstanceDbPrefix`, `DefaultOnInstanceMetadataSchema`,
 `DefaultOnInstanceMetadataTable`) and can be changed in the library with
 `tempdb.WithDbPrefix`, `tempdb.WithMetadataSchema` and `tempdb.WithMetadataTable`.

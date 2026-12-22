@@ -40,7 +40,7 @@ const (
 	// takes an ACCESS EXCLUSIVE lock on the view, so the lock timeout stays at the default.
 	statementTimeoutMaterializedViewRefresh = 20 * time.Minute
 
-	tmpObjNamePrefix = "pgschemadiff_tmp"
+	tmpObjNamePrefix = "pgmp_tmp"
 )
 
 var (

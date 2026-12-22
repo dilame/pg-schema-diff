@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	DefaultOnInstanceDbPrefix       = "pgschemadiff_tmp_"
-	DefaultOnInstanceMetadataSchema = "pgschemadiff_tmp_metadata"
+	DefaultOnInstanceDbPrefix       = "pgmp_tmp_"
+	DefaultOnInstanceMetadataSchema = "pgmp_tmp_metadata"
 	DefaultOnInstanceMetadataTable  = "metadata"
 
 	DefaultStatementTimeout = 3 * time.Second

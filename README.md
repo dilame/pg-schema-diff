@@ -16,8 +16,9 @@ named.
 
 ## An example
 
-The schema lives in a directory of `.sql` files. The database was created from
-an earlier version of it. This is the change, as a diff of `schema/schema.sql`:
+The schema lives in a directory of `.sql` files. The database, called `shop`,
+was created from an earlier version of it. This is the change, as a diff of
+`schema/schema.sql`:
 
 ```diff
  CREATE TABLE users (
@@ -111,7 +112,11 @@ Prohibited hazards in the following statements:
   bodies), triggers (including constraint triggers and their enabled state),
   row-level security policies.
 - Views and materialized views, with their indexes and populated state.
-- Comments on all of these.
+- Comments (`COMMENT ON`) on schemas, extensions, tables and their columns,
+  views and materialized views and their columns, sequences, indexes, primary
+  key, unique, check and foreign key constraints, enums, composite types and
+  their attributes, domains, functions, procedures, triggers and policies. A
+  comment on a domain's constraint is not read.
 - Privileges, default privileges and ownership.
 
 ### How it keeps the database online
@@ -172,9 +177,15 @@ See [Privileges, default privileges and ownership](docs/privileges-default-privi
 
 ### Functions, views and types with their dependents
 
-- A function, procedure, type, domain, view or materialized view that has to be
-  dropped and created again is re-created together with everything that
-  depends on it, keeping grants, owners and comments.
+- When a function has to be dropped and created again, the views,
+  materialized views, SQL-standard function bodies, policies, column defaults
+  and triggers that use it are re-created around it, keeping grants, owners and
+  comments. A table check constraint, an index, a generated column or a domain
+  check that calls it makes the plan refuse, and a procedure that calls it is
+  not re-created, so the plan fails validation. A re-created composite type or
+  domain brings the functions and procedures that use it, and a re-created view
+  or materialized view brings the views and `BEGIN ATOMIC` functions that read
+  it.
 - Views whose columns stay compatible are replaced in place. A table, view or
   materialized view can become another kind under the same name.
 - Materialized views come back populated and with their indexes.
@@ -194,8 +205,10 @@ See [Functions, procedures, types and the objects that depend on them](docs/func
   declared, so a change made by hand (an owner, a grant, a comment, a trigger
   disabled, a materialized view emptied) shows up as a statement. An empty plan
   means the database matches.
-- Every plan carries a hash of the schema it was made from, to refuse a plan
-  that was made for a database that has changed since.
+- Every plan carries a hash of the schema it was made from. With the library
+  you can compare it with the database's current hash before you apply a stored
+  plan. The command line does not compare it: `apply` plans and runs in one
+  go.
 
 See [Detecting drift](docs/detecting-drift-between-a-database-and-its-declared-schema.md).
 
@@ -270,6 +283,10 @@ columns need 18.
 
 ## Limits
 
+- **An `EXCLUDE` constraint is planned as an ordinary index that enforces
+  nothing.** The constraint itself is not created.
+- **A check constraint that is `NOT ENFORCED` is planned as `NOT VALID`**,
+  which PostgreSQL enforces for new rows.
 - **Partitioned tables and their partitions are refused.**
 - **Renaming** an object is a drop and an add.
 - A plan is applied statement by statement, not in one transaction. If a
