@@ -1129,6 +1129,96 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 			`,
 		},
 	},
+	{
+		// PostgreSQL prints a CASE over several lines, so the definition of such a trigger is not one line.
+		name: "Create a trigger whose definition spans several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END)
+                EXECUTE FUNCTION track();
+			`,
+		},
+	},
+	{
+		name: "Change the condition of a trigger whose definition spans several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END)
+                EXECUTE FUNCTION track();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'paused' THEN false
+                WHEN 'closed' THEN true
+                END)
+                EXECUTE FUNCTION track();
+			`,
+		},
+	},
+	{
+		name: "Keep a trigger whose definition spans several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END)
+                EXECUTE FUNCTION track();
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END)
+                EXECUTE FUNCTION track();
+			`,
+		},
+		expectEmptyPlan: true,
+	},
 }
 
 func TestTriggerTestCases(t *testing.T) {
