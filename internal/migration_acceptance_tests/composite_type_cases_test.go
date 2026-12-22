@@ -3,7 +3,7 @@ package migration_acceptance_tests
 import (
 	"testing"
 
-	"github.com/stripe/pg-schema-diff/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
 )
 
 var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
@@ -265,7 +265,7 @@ var compositeTypeAcceptanceTestCases = []acceptanceTestCase{
 			CREATE PROCEDURE use_pair(p pair) LANGUAGE plpgsql AS $$ BEGIN END $$;
 		`},
 		// Procedures always carry the untrackable-deps hazard regardless of the
-		// underlying composite-type recreation; pg-schema-diff cannot follow plpgsql
+		// underlying composite-type recreation; the tool cannot follow plpgsql
 		// body references through pg_depend.
 		expectedHazardTypes: []diff.MigrationHazardType{
 			diff.MigrationHazardTypeHasUntrackableDependencies,

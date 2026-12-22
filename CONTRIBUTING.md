@@ -1,34 +1,57 @@
 # Contributing
 
-This project is in its early stages. We appreciate all the feature/bug requests we receive, but we have limited cycles 
-to review direct code contributions at this time. We will try and respond to any bug reports, feature requests, and 
-questions within one week.
+Bug reports, feature requests and pull requests are welcome. Open an issue
+first for anything larger than a small fix, so the approach can be agreed
+before the work is done.
 
 ## Set-up
-1. Install Docker
-2. [Setup GPG key signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/adding-a-gpg-key-to-your-github-account)
-3. *(Optional)* Install Postgres locally
-4. *(Optional)* Install [golangci-lint (go linting)](https://github.com/golangci/golangci-lint)
-5. *(Optional)* Install [sqlfluff (sql linting)](https://github.com/sqlfluff/sqlfluff)
 
-If you want to make changes yourself, follow these steps:
+1. Install Go (the version in `go.mod`).
+2. Install PostgreSQL (14 to 18) so that `postgres` and `initdb` are on your
+   `PATH`: the tests start their own server. Or install Docker and use the
+   image described below.
+3. *(Optional)* Install [golangci-lint](https://github.com/golangci/golangci-lint)
+   and [sqlfluff](https://github.com/sqlfluff/sqlfluff) for linting.
 
-1. [Fork](https://help.github.com/articles/fork-a-repo/) this repository and [clone](https://help.github.com/articles/cloning-a-repository/) it locally.
-2. Make your changes
-3. Test your changes
-```bash
-# builds image running tests with the postgresql14 image (can also omit `build-arg` because postgresql14 is the default)
- docker build -t pg-schema-diff-test-runner -f ./build/Dockerfile.test --build-arg POSTGRES_PACKAGE=postgresql14 .
-# builds image running tests with the postgresql15 image.
- docker build -t pg-schema-diff-test-runner -f ./build/Dockerfile.test --build-arg POSTGRES_PACKAGE=postgresql15 .
- ```
-3. Submit a [pull request](https://help.github.com/articles/creating-a-pull-request-from-a-fork/)
+## Making a change
 
-## Contributor License Agreement ([CLA](https://en.wikipedia.org/wiki/Contributor_License_Agreement))
+1. Fork the repository and clone it.
+2. Make the change. Where a change adds a kind of object or a kind of
+   migration, add [acceptance tests](internal/migration_acceptance_tests): each
+   case has an old schema, a new schema, the hazards expected and, where it
+   matters, the exact statements. Behaviour rules belong in [`docs/`](docs).
+3. Test it.
 
-Once you have submitted a pull request, sign the CLA by clicking on the badge in the comment from [@CLAassistant](https://github.com/CLAassistant).
+   Tests of one package or one acceptance file:
 
-<img width="910" alt="image" src="https://user-images.githubusercontent.com/62121649/198740836-70aeb322-5755-49fc-af55-93c8e8a39058.png">
+   ```bash
+   go test ./pkg/diff/...
+   go test ./internal/migration_acceptance_tests/... -run TestIndexTestCases
+   ```
 
-<br />
-Thanks for contributing to Stripe! 
+   The whole suite, against PostgreSQL 15 in a container (replace `15` with any
+   of 14 to 18):
+
+   ```bash
+   docker build -t pgmp-test-runner -f ./build/Dockerfile.test --build-arg PG_VERSION=15 .
+   docker run pgmp-test-runner
+   ```
+
+4. Lint, and regenerate code if you changed `internal/queries/queries.sql`:
+
+   ```bash
+   make lint
+   make code_gen
+   ```
+
+5. Open a pull request.
+
+## Adding support for a new kind of object
+
+1. Add the type to `internal/schema/schema.go`.
+2. Add a query to `internal/queries/queries.sql` and run `make sqlc`.
+3. Read it in `internal/schema`, with tests.
+4. Add the diff in `buildSchemaDiff` (`pkg/diff/sql_generator.go`).
+5. Generate its SQL in `pkg/diff`.
+6. Add acceptance tests.
+7. Say in `docs/` what it does and what it refuses.

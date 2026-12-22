@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 // escapeCommentLiteral escapes a string for use as a single-quoted PostgreSQL literal in

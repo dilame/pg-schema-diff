@@ -10,7 +10,7 @@ import (
 func buildVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "Get the version of pg-schema-diff",
+		Short: "Get the version of pgmp",
 	}
 	cmd.RunE = func(_ *cobra.Command, _ []string) error {
 		buildInfo, ok := debug.ReadBuildInfo()

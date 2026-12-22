@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/internal/pgdump"
+	"github.com/dilame/postgres-migration-planner/internal/pgengine"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/internal/pgdump"
-	"github.com/stripe/pg-schema-diff/internal/pgengine"
 )
 
 func TestGetDump(t *testing.T) {

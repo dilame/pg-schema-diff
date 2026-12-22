@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dilame/postgres-migration-planner/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/set"
 	"github.com/google/go-cmp/cmp"
-	"github.com/stripe/pg-schema-diff/internal/schema"
-	"github.com/stripe/pg-schema-diff/internal/set"
 )
 
 // enumSQLGenerator is a SQL generator for enums. In the future, we might want to convert this to a sqlVertexGenerator

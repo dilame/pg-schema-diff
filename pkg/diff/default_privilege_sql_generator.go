@@ -3,7 +3,7 @@ package diff
 import (
 	"fmt"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 // defaultPrivilegeSQLGenerator generates `ALTER DEFAULT PRIVILEGES ... IN SCHEMA ... GRANT/REVOKE`

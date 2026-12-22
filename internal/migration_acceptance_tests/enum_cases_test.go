@@ -3,7 +3,7 @@ package migration_acceptance_tests
 import (
 	"testing"
 
-	"github.com/stripe/pg-schema-diff/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
 )
 
 var enumAcceptanceTestCases = []acceptanceTestCase{
@@ -114,7 +114,7 @@ var enumAcceptanceTestCases = []acceptanceTestCase{
             );
 		`},
 
-		// Removing a value from an enum in-use is impossible in Postgres. pg-schema-diff will currently identify this
+		// Removing a value from an enum in-use is impossible in PostgreSQL. The tool will currently identify this
 		// as a validation error. In the future, we can identify this in the actual plan generation stage.
 		expectedPlanErrorContains: errValidatingPlan.Error(),
 	},

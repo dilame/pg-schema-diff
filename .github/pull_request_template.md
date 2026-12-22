@@ -1,4 +1,4 @@
-<!-- README: Ensure you've read the CONTRIBUTING.MD and that your commits are signed -->
+<!-- README: Ensure you have read CONTRIBUTING.md -->
 
 ### Description
 <!-- A clear and concise description of the purpose of this Pull Request. What is being changed? Include any relevant background for this change. -->

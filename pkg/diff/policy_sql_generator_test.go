@@ -3,9 +3,9 @@ package diff
 import (
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 func TestEscapeRoleNames(t *testing.T) {

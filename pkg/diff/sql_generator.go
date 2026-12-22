@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dilame/postgres-migration-planner/internal/graph"
+	"github.com/dilame/postgres-migration-planner/internal/pgidentifier"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 	"github.com/google/go-cmp/cmp"
-	"github.com/stripe/pg-schema-diff/internal/graph"
-	"github.com/stripe/pg-schema-diff/internal/pgidentifier"
-	"github.com/stripe/pg-schema-diff/internal/schema"
 )
 
 const (
@@ -40,7 +40,7 @@ const (
 	// takes an ACCESS EXCLUSIVE lock on the view, so the lock timeout stays at the default.
 	statementTimeoutMaterializedViewRefresh = 20 * time.Minute
 
-	tmpObjNamePrefix = "pgschemadiff_tmp"
+	tmpObjNamePrefix = "pgmp_tmp"
 )
 
 var (
@@ -235,7 +235,7 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 	old = old.Normalize()
 	new = new.Normalize()
 
-	// The fork does not support partitioned tables (see the README): refuse them explicitly
+	// The tool does not support partitioned tables (see the README): refuse them explicitly
 	// instead of emitting a plan for a shape the project does not use and does not test.
 	if err := refusePartitionedTables(old, new); err != nil {
 		return schemaDiff{}, false, err
@@ -589,7 +589,7 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 }
 
 // refusePartitionedTables returns an error when either schema contains a partitioned table or one
-// of its partitions. The fork does not support partitioned tables, so a plan against such a schema
+// of its partitions. The tool does not support partitioned tables, so a plan against such a schema
 // is refused explicitly instead of being generated and validated for a shape the project does not
 // use.
 func refusePartitionedTables(schemas ...schema.Schema) error {
@@ -3133,7 +3133,7 @@ func (csg *checkConstraintSQLVertexGenerator) GetDeleteDependencies(con schema.C
 		for _, tc := range targetColumns {
 			deps = append(deps, mustRun(csg.GetSQLVertexId(con, diffTypeDelete)).before(buildColumnVertexId(tc.Name, diffTypeAddAlter)))
 			// This is a weird quirk of our graph system, where if a -> b and b -> c and b does-not-exist, b will be
-			// implicitly created s.t. a -> b -> c (https://github.com/stripe/pg-schema-diff/issues/84)
+			// implicitly created s.t. a -> b -> c
 			//
 			// In this case, "a" is the deletion of the check constraint, "b" is the deletion of
 			// the column, and "c" is the alter/addition of the column. We do not want this behavior. We only want

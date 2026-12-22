@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 var ErrNotImplemented = fmt.Errorf("not implemented")

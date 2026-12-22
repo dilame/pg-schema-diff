@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Add PostgreSQL bin directory to PATH (Debian installs to /usr/lib/postgresql/<version>/bin/)
 ENV PATH="/usr/lib/postgresql/${PG_VERSION}/bin:${PATH}"
 
-WORKDIR /pg-schema-diff
+WORKDIR /pgmp
 
 COPY . .
 

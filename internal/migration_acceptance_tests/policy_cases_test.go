@@ -3,7 +3,7 @@ package migration_acceptance_tests
 import (
 	"testing"
 
-	"github.com/stripe/pg-schema-diff/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
 )
 
 var policyAcceptanceTestCases = []acceptanceTestCase{
@@ -541,11 +541,11 @@ var policyAcceptanceTestCases = []acceptanceTestCase{
 		// The policy is altered in place, after the column it starts reading is added and before the
 		// column it stops reading is dropped.
 		expectedPlanDDL: []string{
-			"ALTER TABLE \"schema_1\".\"foobar\" ADD CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\" CHECK(\"category\" IS NOT NULL) NOT VALID",
-			"ALTER TABLE \"schema_1\".\"foobar\" VALIDATE CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+			"ALTER TABLE \"schema_1\".\"foobar\" ADD CONSTRAINT \"pgmp_tmpnn_EBESExQVRheYGRobHB0eHw\" CHECK(\"category\" IS NOT NULL) NOT VALID",
+			"ALTER TABLE \"schema_1\".\"foobar\" VALIDATE CONSTRAINT \"pgmp_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 			"ALTER TABLE \"schema_1\".\"foobar\" ALTER COLUMN \"category\" SET NOT NULL",
 			"ALTER TABLE \"schema_1\".\"foobar\" ADD COLUMN \"new_val\" text COLLATE \"pg_catalog\".\"default\"",
-			"ALTER TABLE \"schema_1\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+			"ALTER TABLE \"schema_1\".\"foobar\" DROP CONSTRAINT \"pgmp_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 			"ALTER POLICY \"foobar_policy\" ON \"schema_1\".\"foobar\"\n\tUSING (((new_val = 'value'::text) AND (category = 'category'::text)))\n\tWITH CHECK ((new_val = 'value'::text))",
 			"ALTER TABLE \"schema_1\".\"foobar\" DROP COLUMN \"val\"",
 		},

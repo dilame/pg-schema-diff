@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
+	"github.com/dilame/postgres-migration-planner/pkg/log"
+	"github.com/dilame/postgres-migration-planner/pkg/tempdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/stripe/pg-schema-diff/pkg/diff"
-	"github.com/stripe/pg-schema-diff/pkg/log"
-	"github.com/stripe/pg-schema-diff/pkg/tempdb"
 )
 
 const (

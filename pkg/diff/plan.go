@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 type MigrationHazardType = string
@@ -83,7 +83,7 @@ type Plan struct {
 	Statements []Statement `json:"statements"`
 	// CurrentSchemaHash is the hash of the current schema, schema A. If you serialize this plans somewhere and
 	// plan on running them later, you should verify that the current schema hash matches the current schema hash.
-	// To get the current schema hash, you can use schema.GetPublicSchemaHash(ctx, conn)
+	// To get the current schema hash, you can use schema.GetSchemaHash(ctx, conn)
 	CurrentSchemaHash string `json:"current_schema_hash"`
 }
 

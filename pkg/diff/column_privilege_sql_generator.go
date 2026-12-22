@@ -3,7 +3,7 @@ package diff
 import (
 	"fmt"
 
-	"github.com/stripe/pg-schema-diff/internal/schema"
+	"github.com/dilame/postgres-migration-planner/internal/schema"
 )
 
 // columnPrivilegeSQLVertexGenerator generates GRANT/REVOKE statements for privileges granted on individual
