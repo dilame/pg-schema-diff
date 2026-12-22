@@ -21,7 +21,11 @@ const (
 	virtualColumnMinServerVersion = 180000
 )
 
-var rewriteHazard = []diff.MigrationHazardType{diff.MigrationHazardTypeAcquiresAccessExclusiveLock}
+// rewriteHazards are the hazards of rewriting a stored column and collecting its statistics again.
+var rewriteHazards = []diff.MigrationHazardType{
+	diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
+	diff.MigrationHazardTypeImpactsDatabasePerformance,
+}
 
 // changedStoredExpressionCases change the expression of a stored generated column in place. A server
 // without SET EXPRESSION refuses each of them by the column's name.
@@ -32,8 +36,9 @@ var changedStoredExpressionCases = []acceptanceTestCase{
 		newSchemaDDL: []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id + id) STORED);`},
 		expectedPlanDDL: []string{
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"doubled\" SET EXPRESSION AS ((id + id))",
+			"ANALYZE \"public\".\"foobar\" (\"doubled\")",
 		},
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: rewriteHazards,
 	},
 	{
 		name:         "Change the expression of a stored column on a table with a check constraint",
@@ -41,8 +46,9 @@ var changedStoredExpressionCases = []acceptanceTestCase{
 		newSchemaDDL: []string{`CREATE TABLE foobar(id INT CHECK (id > 0), doubled INT GENERATED ALWAYS AS (id + id) STORED);`},
 		expectedPlanDDL: []string{
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"doubled\" SET EXPRESSION AS ((id + id))",
+			"ANALYZE \"public\".\"foobar\" (\"doubled\")",
 		},
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: rewriteHazards,
 	},
 	{
 		name:  "Change the expression of a stored column with everything that can depend on it",
@@ -85,8 +91,9 @@ var changedStoredExpressionCases = []acceptanceTestCase{
 		// column has to be re-created around it.
 		expectedPlanDDL: []string{
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"Doubled\" SET EXPRESSION AS ((id + id))",
+			"ANALYZE \"public\".\"foobar\" (\"Doubled\")",
 		},
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: rewriteHazards,
 	},
 	{
 		name:         "Change the expression of a stored column to read an added column instead of a dropped one",
@@ -95,10 +102,12 @@ var changedStoredExpressionCases = []acceptanceTestCase{
 		expectedPlanDDL: []string{
 			"ALTER TABLE \"public\".\"foobar\" ADD COLUMN \"after_col\" integer",
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"total\" SET EXPRESSION AS ((id + after_col))",
+			"ANALYZE \"public\".\"foobar\" (\"total\")",
 			"ALTER TABLE \"public\".\"foobar\" DROP COLUMN \"before_col\"",
 		},
 		expectedHazardTypes: []diff.MigrationHazardType{
 			diff.MigrationHazardTypeAcquiresAccessExclusiveLock,
+			diff.MigrationHazardTypeImpactsDatabasePerformance,
 			diff.MigrationHazardTypeDeletesData,
 		},
 	},
@@ -111,7 +120,7 @@ var changedStoredExpressionCases = []acceptanceTestCase{
             CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (twice(id)) STORED);
 			`,
 		},
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: rewriteHazards,
 	},
 	{
 		name:         "Change the expression and the comment of a stored column",
@@ -119,9 +128,10 @@ var changedStoredExpressionCases = []acceptanceTestCase{
 		newSchemaDDL: []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id + id) STORED); COMMENT ON COLUMN foobar.doubled IS 'new';`},
 		expectedPlanDDL: []string{
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"doubled\" SET EXPRESSION AS ((id + id))",
+			"ANALYZE \"public\".\"foobar\" (\"doubled\")",
 			"COMMENT ON COLUMN \"public\".\"foobar\".\"doubled\" IS 'new'",
 		},
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: rewriteHazards,
 	},
 }
 
@@ -139,6 +149,20 @@ var refusedStoredColumnCases = []acceptanceTestCase{
 		name:                      "Refuse to make a stored generated column an ordinary column",
 		oldSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id * 2) STORED);`},
 		newSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled INT);`},
+		expectedPlanErrorIs:       diff.ErrNotImplemented,
+		expectedPlanErrorContains: `column "doubled" of table "public"."foobar"`,
+	},
+	{
+		name:                      "Refuse to change the type of a stored generated column",
+		oldSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id * 2) STORED);`},
+		newSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled BIGINT GENERATED ALWAYS AS (id * 2) STORED);`},
+		expectedPlanErrorIs:       diff.ErrNotImplemented,
+		expectedPlanErrorContains: `column "doubled" of table "public"."foobar"`,
+	},
+	{
+		name:                      "Refuse to change the type of a stored generated column together with its expression",
+		oldSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id * 2) STORED);`},
+		newSchemaDDL:              []string{`CREATE TABLE foobar(id INT, doubled TEXT GENERATED ALWAYS AS (id::text || id::text) STORED);`},
 		expectedPlanErrorIs:       diff.ErrNotImplemented,
 		expectedPlanErrorContains: `column "doubled" of table "public"."foobar"`,
 	},
@@ -175,7 +199,17 @@ var virtualColumnCases = []acceptanceTestCase{
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"doubled\" SET EXPRESSION AS ((id + id))",
 		},
 		// Every row is read to prove the new expression is never null.
-		expectedHazardTypes: rewriteHazard,
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAcquiresAccessExclusiveLock},
+	},
+	{
+		name:         "Change the expression of a virtual column that reads a column that becomes NOT NULL",
+		oldSchemaDDL: []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id * 2) VIRTUAL);`},
+		newSchemaDDL: []string{`CREATE TABLE foobar(id INT NOT NULL, doubled INT GENERATED ALWAYS AS (id + id) VIRTUAL);`},
+	},
+	{
+		name:         "Change the expression of a virtual column on a table that gets a check constraint on another column",
+		oldSchemaDDL: []string{`CREATE TABLE foobar(id INT, doubled INT GENERATED ALWAYS AS (id * 2) VIRTUAL);`},
+		newSchemaDDL: []string{`CREATE TABLE foobar(id INT CHECK (id > 0), doubled INT GENERATED ALWAYS AS (id + id) VIRTUAL);`},
 	},
 	{
 		name:                      "Refuse to change the expression of a virtual column on a table with a check constraint",
@@ -241,9 +275,10 @@ func TestGeneratedColumnTestCases(t *testing.T) {
 	runTestCases(t, cases)
 }
 
-// TestChangedGenerationExpressionOnRows applies plans to a table that holds a row. The row satisfies the
+// TestChangedGenerationExpressionOnRows applies plans to a table that holds rows. The rows satisfy the
 // old declaration with the old expression and the new declaration with the new one, and nothing in
-// between, so it proves where the NOT NULL and the check constraints are changed around the expression.
+// between, so they prove where the NOT NULL, the check constraints and the unique indexes are changed
+// around the expression.
 func TestChangedGenerationExpressionOnRows(t *testing.T) {
 	version := serverVersion(t)
 	if version < setExpressionMinServerVersion {
@@ -256,47 +291,70 @@ func TestChangedGenerationExpressionOnRows(t *testing.T) {
     `
 	cases := []struct {
 		name, old, new string
-		row            string
-		want           sql.NullInt64
+		rows           string
+		// want is the generated value of the row with the smallest a.
+		want sql.NullInt64
 	}{
 		{
 			name: "a stored column becomes NOT NULL",
 			old:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED);`,
 			new:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (coalesce(a, 0) * 2) STORED NOT NULL);`,
-			row:  "NULL", want: sql.NullInt64{Int64: 0, Valid: true},
+			rows: "(NULL)", want: sql.NullInt64{Int64: 0, Valid: true},
 		},
 		{
 			name: "a stored column becomes NOT NULL beside a check that says the same",
 			old:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED);`,
 			new: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (coalesce(a, 0) * 2) STORED NOT NULL,
                 CONSTRAINT b_present CHECK (b IS NOT NULL));`,
-			row: "NULL", want: sql.NullInt64{Int64: 0, Valid: true},
+			rows: "(NULL)", want: sql.NullInt64{Int64: 0, Valid: true},
 		},
 		{
 			name: "a stored column becomes nullable and loses a check that says it is not",
 			old: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (coalesce(a, 0) * 2) STORED NOT NULL,
                 CONSTRAINT b_present CHECK (b IS NOT NULL));`,
-			new: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED);`,
-			row: "NULL",
+			new:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED);`,
+			rows: "(NULL)",
 		},
 		{
 			name: "a check on a stored column changes with it",
 			old:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED, CONSTRAINT parity CHECK (b % 2 = 0));`,
 			new:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2 + 1) STORED, CONSTRAINT parity CHECK (b % 2 = 1));`,
-			row:  "1", want: sql.NullInt64{Int64: 3, Valid: true},
+			rows: "(1)", want: sql.NullInt64{Int64: 3, Valid: true},
 		},
 		{
 			name: "a check on a stored column that calls a function changes with it",
 			old:  parity + `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2) STORED, CONSTRAINT parity CHECK (is_even(b)));`,
 			new:  parity + `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a * 2 + 1) STORED, CONSTRAINT parity CHECK (is_odd(b)));`,
-			row:  "1", want: sql.NullInt64{Int64: 3, Valid: true},
+			rows: "(1)", want: sql.NullInt64{Int64: 3, Valid: true},
+		},
+		{
+			name: "a stored column loses its unique index",
+			old: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a) STORED);
+                CREATE UNIQUE INDEX b_key ON foobar(b);`,
+			new:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a / 2) STORED);`,
+			rows: "(2), (3)", want: sql.NullInt64{Int64: 1, Valid: true},
+		},
+		{
+			name: "a stored column loses its unique constraint",
+			old:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a) STORED UNIQUE);`,
+			new:  `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a / 2) STORED);`,
+			rows: "(2), (3)", want: sql.NullInt64{Int64: 1, Valid: true},
+		},
+		{
+			name: "the predicate of a changed unique index reads a stored column",
+			old: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a) STORED);
+                CREATE UNIQUE INDEX one_b ON foobar((1)) WHERE b = 1;`,
+			new: `CREATE TABLE foobar(a INT, b INT GENERATED ALWAYS AS (a / 2) STORED);
+                CREATE UNIQUE INDEX one_b ON foobar(a) WHERE b = 1;`,
+			rows: "(2), (3)", want: sql.NullInt64{Int64: 1, Valid: true},
 		},
 	}
 	if version >= virtualColumnMinServerVersion {
 		virtual := cases[:0:0]
 		for _, tc := range cases {
-			// A table with a check constraint is refused for a virtual column (see virtualColumnCases).
-			if strings.Contains(tc.old+tc.new, "CHECK") {
+			// PostgreSQL has no index on a virtual column, and a table that has a check constraint is
+			// refused for one (see virtualColumnCases).
+			if strings.Contains(tc.old, "CHECK") || strings.Contains(tc.old, "UNIQUE") {
 				continue
 			}
 			tc.name = strings.ReplaceAll(tc.name, "stored", "virtual")
@@ -318,7 +376,7 @@ func TestChangedGenerationExpressionOnRows(t *testing.T) {
 			pool, err := sql.Open("pgx", db.GetDSN())
 			require.NoError(t, err)
 			defer pool.Close()
-			require.NoError(t, applyDDL(db, []string{tc.old, fmt.Sprintf("INSERT INTO foobar(a) VALUES (%s);", tc.row)}))
+			require.NoError(t, applyDDL(db, []string{tc.old, fmt.Sprintf("INSERT INTO foobar(a) VALUES %s;", tc.rows)}))
 
 			tempDbFactory, err := tempdb.NewOnInstanceFactory(ctx, func(ctx context.Context, dbName string) (*sql.DB, error) {
 				return sql.Open("pgx", pgEngine.GetPostgresDatabaseConnOpts().With("dbname", dbName).ToDSN())
@@ -331,7 +389,7 @@ func TestChangedGenerationExpressionOnRows(t *testing.T) {
 			require.NoError(t, applyPlan(db, plan), prettySprintPlan(plan))
 
 			var got sql.NullInt64
-			require.NoError(t, pool.QueryRowContext(ctx, "SELECT b FROM foobar").Scan(&got))
+			require.NoError(t, pool.QueryRowContext(ctx, "SELECT b FROM foobar ORDER BY a LIMIT 1").Scan(&got))
 			assert.Equal(t, tc.want, got)
 		})
 	}
