@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -496,17 +497,20 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 		return schemaDiff{}, false, fmt.Errorf("diffing materialized views: %w", err)
 	}
 
-	// A relation the plan re-creates (a view or materialized view dropped and created again) cannot
-	// be dropped while a SQL-standard function body reads it: PostgreSQL records that dependency and
-	// refuses the DROP. Such functions are re-created around the relation too (their generator orders
+	// A relation the plan re-creates (a view or materialized view dropped and created again, or a
+	// table that becomes one of them under its name) cannot be dropped while a SQL-standard function
+	// body reads it: PostgreSQL records that dependency and refuses the DROP. Such functions are re-created around the relation too (their generator orders
 	// the drop before, and the create after, every relation they read). Re-creating a function can
 	// make the views that call it need re-creation, and a re-created view can in turn require more
 	// functions, so repeat until nothing changes.
+	replacedTables := tablesReplacedByViews(tableDiffs.deletes, new)
 	for {
 		viewDiffs, materializedViewDiffs = cascadeRecreatedRelationViews(viewDiffs, materializedViewDiffs, functionDiffs)
 
 		var progressed bool
-		functionDiffs, progressed = cascadeRecreatedRelationFunctions(functionDiffs, recreatedRelationNames(viewDiffs, materializedViewDiffs))
+		recreatedRelations := recreatedRelationNames(viewDiffs, materializedViewDiffs)
+		maps.Copy(recreatedRelations, replacedTables)
+		functionDiffs, progressed = cascadeRecreatedRelationFunctions(functionDiffs, recreatedRelations)
 		if !progressed {
 			break
 		}
@@ -995,6 +999,7 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 		return nil, fmt.Errorf("resolving materialized view diff: %w", err)
 	}
 	partialGraph = concatPartialGraphs(partialGraph, materializedViewPartialGraph)
+	partialGraph.dependencies = append(partialGraph.dependencies, orderRelationDropsBeforeOtherKindCreates(diff)...)
 
 	sqlGraph, err := graphFromPartials(partialGraph)
 	if err != nil {

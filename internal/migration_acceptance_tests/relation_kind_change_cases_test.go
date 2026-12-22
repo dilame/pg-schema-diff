@@ -83,6 +83,7 @@ var relationKindChangeAcceptanceTestCases = []acceptanceTestCase{
 		expectedPlanDDL: []string{
 			`DROP VIEW "public"."marker"`,
 			"CREATE TABLE \"public\".\"marker\" (\n\t\"id\" integer\n)",
+			`ALTER TABLE "public"."marker" OWNER TO "postgres"`,
 		},
 	},
 	{

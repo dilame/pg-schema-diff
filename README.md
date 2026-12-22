@@ -31,6 +31,11 @@ feature areas on top of it:
 - In-place replacement of views (`CREATE OR REPLACE VIEW`) when output columns
   stay compatible, including re-creation of dependent views and ordering
   around the relations and functions the definition reads
+- A table, a view or a materialized view that becomes another of the three under
+  its old name: the old relation is dropped first, and the views and
+  `BEGIN ATOMIC` functions that keep reading the name are re-created around it.
+  Dropping a table this way carries the `DELETES_DATA` hazard, like any other
+  drop of a table; its rows are not moved into the new relation
 - Re-creation of materialized views that come back populated and with their
   indexes, including plan validation of the populated state
 - Generated columns in the schema model, plan generation and validation:
