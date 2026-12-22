@@ -18,6 +18,12 @@ func TestIsNotNullCCRegex(t *testing.T) {
 		{name: "Matching string with open and closed parenthesis", input: `("foo" IS NOT NULL)`, expected: true},
 		{name: "Not matching on multi-part check constraint", input: `foo IS NOT NULL AND LENGTH(foo) > 0`, expected: false},
 		{name: "Not matching on other check constraint", input: `foo IS NULL`, expected: false},
+		{name: "Matching a quoted name that contains a quote", input: `("foo""bar" IS NOT NULL)`, expected: true},
+		{name: "Not matching on a function of a column", input: `(concat(foo) IS NOT NULL)`, expected: false},
+		{name: "Not matching on a quoted function of a quoted column", input: `("F"("foo") IS NOT NULL)`, expected: false},
+		{name: "Not matching on a function of a NOT NULL test", input: `f((foo IS NOT NULL))`, expected: false},
+		{name: "Not matching on a quoted function of a quoted NOT NULL test", input: `"F"(("foo" IS NOT NULL))`, expected: false},
+		{name: "Not matching on a cast", input: `((foo)::text IS NOT NULL)`, expected: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actual := isNotNullCCRegex.MatchString(tc.input)

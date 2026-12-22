@@ -1043,6 +1043,188 @@ var checkConstraintCases = []acceptanceTestCase{
 			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 		},
 	},
+	{
+		// The table is without the constraint only between two neighbouring statements, not while the index is built.
+		name: "Change a check constraint that calls a function and build an index",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (is_positive(id)));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (is_positive(id) AND id < 100));
+            CREATE INDEX foobar_bar_idx ON foobar(bar);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeIndexBuild},
+		expectedPlanDDL: []string{
+			"CREATE INDEX CONCURRENTLY foobar_bar_idx ON public.foobar USING btree (bar)",
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"some_check\" CHECK((is_positive(id) AND (id < 100))) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"some_check\"",
+		},
+	},
+	{
+		name: "Change a check constraint to call a function and build an index",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (id > 0));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (is_positive(id)));
+            CREATE INDEX foobar_bar_idx ON foobar(bar);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeIndexBuild},
+		expectedPlanDDL: []string{
+			"CREATE INDEX CONCURRENTLY foobar_bar_idx ON public.foobar USING btree (bar)",
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"some_check\" CHECK(is_positive(id)) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"some_check\"",
+		},
+	},
+	{
+		name: "Change a check constraint to stop calling a function that stays and build an index",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (is_positive(id)));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (id > 0));
+            CREATE INDEX foobar_bar_idx ON foobar(bar);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeIndexBuild},
+		expectedPlanDDL: []string{
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"some_check\" CHECK((id > 0)) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"some_check\"",
+			"CREATE INDEX CONCURRENTLY foobar_bar_idx ON public.foobar USING btree (bar)",
+		},
+	},
+	{
+		// Dropping the column first would take the constraint with it.
+		name: "Change a check constraint that calls a function to stop reading a dropped column",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, bar BIGINT, CONSTRAINT some_check CHECK (is_positive(id) AND bar > 0));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_positive(p BIGINT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p > 0;
+            CREATE TABLE foobar(id BIGINT, CONSTRAINT some_check CHECK (is_positive(id)));
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeDeletesData},
+		expectedPlanDDL: []string{
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"some_check\" CHECK(is_positive(id)) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" DROP COLUMN \"bar\"",
+		},
+	},
+	{
+		// The old expression may not hold for the column's new type, so the constraint is dropped before the change.
+		name: "Change a check constraint that calls a function and the type of the column it reads",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_filled(p TEXT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p <> '';
+            CREATE TABLE foobar(id INT, CONSTRAINT some_check CHECK (is_filled(id::TEXT)));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION is_filled(p TEXT) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN p <> '';
+            CREATE TABLE foobar(id TEXT, CONSTRAINT some_check CHECK (is_filled(id)));
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeAcquiresAccessExclusiveLock, diff.MigrationHazardTypeImpactsDatabasePerformance},
+		expectedPlanDDL: []string{
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"some_check\"",
+			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"id\" SET DATA TYPE text COLLATE \"pg_catalog\".\"default\" using \"id\"::text",
+			"ANALYZE \"public\".\"foobar\" (\"id\")",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"some_check\" CHECK(is_filled(id)) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"some_check\"",
+		},
+	},
+	{
+		// concat answers an empty string for NULL.
+		name: "A check constraint that calls a built-in function does not back a column's NOT NULL",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar("Id" TEXT, CONSTRAINT some_check CHECK (concat("Id") IS NOT NULL));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar("Id" TEXT NOT NULL, CONSTRAINT some_check CHECK (concat("Id") IS NOT NULL));
+			`,
+		},
+		expectedPlanDDL: []string{
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\" CHECK(\"Id\" IS NOT NULL) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"Id\" SET NOT NULL",
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+		},
+	},
+	{
+		name: "A check constraint that calls a function of a NOT NULL test does not back a column's NOT NULL",
+		oldSchemaDDL: []string{
+			`
+            CREATE FUNCTION "Flag"(p BOOLEAN) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN TRUE;
+            CREATE TABLE foobar("Id" TEXT, CONSTRAINT some_check CHECK ("Flag"("Id" IS NOT NULL)));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE FUNCTION "Flag"(p BOOLEAN) RETURNS BOOLEAN
+                LANGUAGE sql IMMUTABLE
+                RETURN TRUE;
+            CREATE TABLE foobar("Id" TEXT NOT NULL, CONSTRAINT some_check CHECK ("Flag"("Id" IS NOT NULL)));
+			`,
+		},
+		expectedPlanDDL: []string{
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\" CHECK(\"Id\" IS NOT NULL) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"Id\" SET NOT NULL",
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
+		},
+	},
 }
 
 func TestCheckConstraintTestCases(t *testing.T) {
