@@ -55,3 +55,26 @@ before the work is done.
 5. Generate its SQL in `pkg/diff`.
 6. Add acceptance tests.
 7. Say in `docs/` what it does and what it refuses.
+
+## The documentation site
+
+The site is built from `README.md` and `docs/`; those files stay the only
+place a fact is written, and they read the same on GitHub. `site/` holds the
+engine ([VitePress](https://vitepress.dev)), the landing page and the two pages
+that are assembled from README sections.
+
+```bash
+npm ci --prefix site
+npm run build --prefix site
+npm run preview --prefix site
+```
+
+- A page of `docs/` appears in the menu, under a short title and a short URL,
+  once it is listed in `site/.vitepress/pages.ts`. Files are not renamed and
+  have no front matter; the title of a page is its first heading.
+- Pages of the site take text from the README between
+  `<!-- #region name -->` and `<!-- #endregion name -->`. Keep the markers
+  when you edit those sections.
+- Write links between files as relative links to the `.md` file, as GitHub
+  needs; the build turns them into links between pages. A link to a missing
+  page fails the build.

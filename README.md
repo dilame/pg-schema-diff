@@ -2,6 +2,8 @@
 
 [![run_tests](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml/badge.svg)](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml)
 
+Documentation: <https://dilame.github.io/postgres-migration-planner/>
+
 Postgres Migration Planner plans migrations for PostgreSQL databases. You
 declare the schema you want as plain SQL files. PGMP reads your database as it
 is, works out the difference and prints the statements that take the database
@@ -20,6 +22,7 @@ The schema lives in a directory of `.sql` files. The database, called `shop`,
 was created from an earlier version of it. This is the change, as a diff of
 `schema/schema.sql`:
 
+<!-- #region example-schema-change -->
 ```diff
  CREATE TABLE users (
      id bigint PRIMARY KEY,
@@ -37,9 +40,11 @@ was created from an earlier version of it. This is the change, as a diff of
      total numeric(12, 2) NOT NULL
  );
 ```
+<!-- #endregion example-schema-change -->
 
 Ask for the plan:
 
+<!-- #region example-plan -->
 ```
 $ pgmp plan --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir ./schema
 /*
@@ -72,6 +77,7 @@ SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
 ALTER TABLE "public"."orders" VALIDATE CONSTRAINT "orders_user_id_fkey";
 ```
+<!-- #endregion example-plan -->
 
 What the plan shows:
 
@@ -214,11 +220,14 @@ See [Detecting drift](docs/detecting-drift-between-a-database-and-its-declared-s
 
 ## Install
 
+<!-- #region install -->
 Command line, with the Go toolchain:
 
+<!-- #region install-command -->
 ```
 go install github.com/dilame/postgres-migration-planner/cmd/pgmp@latest
 ```
+<!-- #endregion install-command -->
 
 From a clone of the repository:
 
@@ -234,9 +243,11 @@ go get github.com/dilame/postgres-migration-planner@latest
 
 PGMP needs a PostgreSQL server where it may create temporary databases. See
 [Temporary databases](docs/temporary-databases-what-the-tool-creates-on-your-server-and-how-to-clean-up.md).
+<!-- #endregion install -->
 
 ## Command line
 
+<!-- #region command-line -->
 Start a schema directory from an existing database:
 
 ```
@@ -255,9 +266,11 @@ Setting the `PGPASSWORD` environment variable overrides the password in the
 connection string and is recommended. Commands: `plan` (alias `diff`), `apply`,
 `dump`, `version`. Every flag and output format is in the
 [command line reference](docs/command-line-reference-commands-flags-and-output-formats.md).
+<!-- #endregion command-line -->
 
 ## Library
 
+<!-- #region library -->
 ```go
 target, err := diff.DirSchemaSource([]string{"./schema"})
 if err != nil {
@@ -273,16 +286,20 @@ the plan first. See [Using the Go library](docs/using-the-go-library-to-generate
 for a complete program, and
 [pkg.go.dev](https://pkg.go.dev/github.com/dilame/postgres-migration-planner)
 for the reference.
+<!-- #endregion library -->
 
 ## Supported PostgreSQL versions
 
+<!-- #region supported-versions -->
 PostgreSQL 14, 15, 16, 17 and 18. Every version is tested in CI. Versions 13 and
 older are not supported. A few features need a recent version: changing the
 expression of a generated column in place needs 17, and virtual generated
 columns need 18.
+<!-- #endregion supported-versions -->
 
 ## Limits
 
+<!-- #region limits -->
 - **An `EXCLUDE` constraint is planned as an ordinary index that enforces
   nothing.** The constraint itself is not created.
 - **A check constraint that is `NOT ENFORCED` is planned as `NOT VALID`**,
@@ -299,6 +316,7 @@ columns need 18.
 
 See [Migrations the tool refuses](docs/migrations-the-tool-refuses-and-the-limits-of-ordering-and-re-creation.md)
 and [What a plan does not see](docs/what-a-plan-does-not-see-and-which-objects-the-schema-model-does-not-hold.md).
+<!-- #endregion limits -->
 
 ## Contributing
 
@@ -306,8 +324,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
+<!-- #region license-and-origin -->
 MIT. See [LICENSE.md](LICENSE.md). Parts of this project derive from
 pg-schema-diff by Stripe, Inc., used under the MIT license.
 
 PostgreSQL and Postgres are trademarks of the PostgreSQL Community Association
 of Canada. This project is not affiliated with or endorsed by it.
+<!-- #endregion license-and-origin -->
