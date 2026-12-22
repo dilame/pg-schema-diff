@@ -81,8 +81,11 @@ var checkConstraintCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.add(a integer, b integer)\n RETURNS integer\n LANGUAGE sql\n IMMUTABLE STRICT\nRETURN (a + b)\n",
-			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_check\" CHECK((public.add(bar, id) > 0)) NOT VALID",
+			"RESET check_function_bodies",
+			"ALTER FUNCTION \"public\".\"add\"(a integer, b integer) OWNER TO \"postgres\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_check\" CHECK((add(bar, id) > 0)) NOT VALID",
 			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"foobar_check\"",
 		},
 	},
@@ -623,7 +626,7 @@ var checkConstraintCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
-			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_id_positive\" CHECK(public.is_positive(id)) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_id_positive\" CHECK(is_positive(id)) NOT VALID",
 			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"foobar_id_positive\"",
 		},
 	},
@@ -886,7 +889,9 @@ var checkConstraintCases = []acceptanceTestCase{
 		},
 		expectedHazardTypes: []diff.MigrationHazardType{diff.MigrationHazardTypeCorrectness},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.is_positive(p bigint)\n RETURNS boolean\n LANGUAGE sql\n IMMUTABLE\nRETURN (p >= 1)\n",
+			"RESET check_function_bodies",
 		},
 	},
 	{
@@ -935,8 +940,10 @@ var checkConstraintCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.is_positive(p bigint)\n RETURNS boolean\n LANGUAGE sql\n IMMUTABLE\nRETURN (p >= 1)\n",
-			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_id_positive\" CHECK(public.is_positive(id)) NOT VALID",
+			"RESET check_function_bodies",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"foobar_id_positive\" CHECK(is_positive(id)) NOT VALID",
 			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"foobar_id_positive\"",
 		},
 	},
@@ -961,7 +968,9 @@ var checkConstraintCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
+			"SET check_function_bodies = off",
 			"CREATE OR REPLACE FUNCTION public.is_positive(p bigint)\n RETURNS boolean\n LANGUAGE sql\n IMMUTABLE\nRETURN (p >= 1)\n",
+			"RESET check_function_bodies",
 			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"foobar_id_positive\"",
 		},
 	},
@@ -1028,10 +1037,10 @@ var checkConstraintCases = []acceptanceTestCase{
 			`,
 		},
 		expectedPlanDDL: []string{
-			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"pgschemadiff_tmpnn_XXX\" CHECK(\"id\" IS NOT NULL) NOT VALID",
-			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"pgschemadiff_tmpnn_XXX\"",
+			"ALTER TABLE \"public\".\"foobar\" ADD CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\" CHECK(\"id\" IS NOT NULL) NOT VALID",
+			"ALTER TABLE \"public\".\"foobar\" VALIDATE CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 			"ALTER TABLE \"public\".\"foobar\" ALTER COLUMN \"id\" SET NOT NULL",
-			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_XXX\"",
+			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 		},
 	},
 }

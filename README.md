@@ -101,6 +101,13 @@ feature areas on top of it:
   column whose type the plan changes is dropped among the table's statements,
   before the type change PostgreSQL refuses while the policy exists, and
   created by the policy vertex after them
+- Check constraints that call functions. Such a constraint is added (`NOT VALID`, then
+  `VALIDATE` on an existing table) by a statement of its own, after its table's own statements and
+  after every function it calls is created or replaced, and is dropped before both. When a function
+  that a kept constraint calls, directly or through a `BEGIN ATOMIC` body, is replaced, the
+  constraint stays and the plan carries a `CORRECTNESS` hazard: PostgreSQL does not recheck the
+  stored rows against the new definition. A constraint reached only through a body PostgreSQL does
+  not record (a string body, PL/pgSQL) is not warned of
 - Expressions that parse back into the object they were read from.
   PostgreSQL stores a row comparison `ROW(…) IS DISTINCT FROM ROW(…)` and an
   `IN`, `NOT IN` or row `IN` list whose items read columns as a chain of `OR`s
@@ -349,6 +356,7 @@ around it with their grants, owners, comments and other state. The four above ar
 re-adding a constraint validates every row of its table (a domain's, of every table that uses the domain), re-creating a
 generated column rewrites its table, and rebuilding an index takes as long as the table is large and
 leaves queries without it in between. The plan fails instead, naming the function and the object.
+A check constraint that the plan drops, or changes to stop calling the function, does not block it.
 - A procedure around a function the plan drops. A procedure whose `BEGIN ATOMIC` body or parameter default calls the
 function is not re-created, so the plan fails validation at the `DROP FUNCTION`
 - Removing the default of a procedure's parameter. The procedure is planned as a `CREATE OR REPLACE`, which PostgreSQL

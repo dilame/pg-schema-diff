@@ -12,6 +12,9 @@ type functionSQLVertexGenerator struct {
 	// functionsInNewSchemaByName is a map of function name to functions in the new schema.
 	// These functions are not necessarily new
 	functionsInNewSchemaByName map[string]schema.Function
+	// keptCheckConstraints maps a function's name to the check constraints that call it and that the
+	// plan keeps without validating their rows (see keptCheckConstraintsByFunction).
+	keptCheckConstraints map[string][]string
 	// defaultPrivileges are the new schema's default privileges; they are part of the ACL a
 	// newly created function comes out of CREATE with.
 	defaultPrivileges []schema.DefaultPrivilege
@@ -22,11 +25,13 @@ type functionSQLVertexGenerator struct {
 
 func newFunctionSqlVertexGenerator(
 	functionsInNewSchemaByName map[string]schema.Function,
+	keptCheckConstraints map[string][]string,
 	defaultPrivileges []schema.DefaultPrivilege,
 	applyingRole string,
 ) sqlVertexGenerator[schema.Function, functionDiff] {
 	return legacyToNewSqlVertexGenerator[schema.Function, functionDiff](&functionSQLVertexGenerator{
 		functionsInNewSchemaByName: functionsInNewSchemaByName,
+		keptCheckConstraints:       keptCheckConstraints,
 		defaultPrivileges:          defaultPrivileges,
 		applyingRole:               applyingRole,
 	})
@@ -125,6 +130,14 @@ func (f *functionSQLVertexGenerator) Alter(diff functionDiff) ([]Statement, erro
 		addStmts, err := f.addStatements(newForAlter, false)
 		if err != nil {
 			return nil, err
+		}
+		if constraints := f.keptCheckConstraints[diff.new.GetName()]; len(constraints) > 0 {
+			addStmts[0].Hazards = append(addStmts[0].Hazards, MigrationHazard{
+				Type: MigrationHazardTypeCorrectness,
+				Message: fmt.Sprintf("Check constraints call this function: %s. PostgreSQL does not recheck the stored "+
+					"rows against the new definition, so a row that no longer satisfies a constraint stays, and is refused "+
+					"only when it is next written or the database is restored from a dump.", strings.Join(constraints, ", ")),
+			})
 		}
 		stmts = append(stmts, addStmts...)
 	}

@@ -184,7 +184,12 @@ func refuseUnrebindableFunctionDependents(
 	keptTables := make(map[string]bool)
 	for _, td := range tableDiffs.alters {
 		keptTables[td.old.GetName()] = true
+		newCheckConstraints := buildSchemaObjByNameMap(td.new.CheckConstraints)
 		for _, cc := range td.old.CheckConstraints {
+			// A constraint that goes, or stops calling the function, is dropped before it.
+			if !keepsCallingDroppedFunction(cc.DependsOnFunctions, newCheckConstraints[cc.GetName()].DependsOnFunctions, dropped) {
+				continue
+			}
 			for _, f := range cc.DependsOnFunctions {
 				if dropped[f.GetName()] {
 					return fmt.Errorf("function %s is dropped by this plan, and check constraint %s on table %s calls it: "+

@@ -852,6 +852,11 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 		return nil, fmt.Errorf("resolving altered table policies: %w", err)
 	}
 	partialGraph = concatPartialGraphs(partialGraph, alteredTablePoliciesPartialGraph)
+	functionCheckConstraintsGraph, err := functionCheckConstraintsPartialGraph(diff.tableDiffs, droppedFunctionNames(diff.functionDiffs))
+	if err != nil {
+		return nil, fmt.Errorf("resolving check constraints that call functions: %w", err)
+	}
+	partialGraph = concatPartialGraphs(partialGraph, functionCheckConstraintsGraph)
 	tableContractGraph, err := tableContractPartialGraph(diff.tableDiffs.alters)
 	if err != nil {
 		return nil, fmt.Errorf("resolving table column drops: %w", err)
@@ -959,7 +964,8 @@ func (s schemaSQLGenerator) Alter(diff schemaDiff) ([]Statement, error) {
 	}
 	partialGraph = concatPartialGraphs(partialGraph, compositeTypesPartialGraph)
 
-	functionGenerator := newFunctionSqlVertexGenerator(functionsInNewSchemaByName, diff.new.DefaultPrivileges, diff.old.ApplyingRole)
+	functionGenerator := newFunctionSqlVertexGenerator(functionsInNewSchemaByName, keptCheckConstraintsByFunction(diff.tableDiffs, diff.new.Functions),
+		diff.new.DefaultPrivileges, diff.old.ApplyingRole)
 	functionsPartialGraph, err := generatePartialGraph(functionGenerator, diff.functionDiffs)
 	if err != nil {
 		return nil, fmt.Errorf("resolving function diff: %w", err)
@@ -1307,6 +1313,9 @@ func (t *tableSQLVertexGenerator) Add(table schema.Table) ([]Statement, error) {
 		isNewTable: true,
 	}
 	for _, checkCon := range table.CheckConstraints {
+		if callsFunction(checkCon) {
+			continue // see functionCheckConstraintsPartialGraph
+		}
 		addConStmts, err := csg.Add(checkCon)
 		if err != nil {
 			return nil, fmt.Errorf("generating add check constraint statements for check constraint %s: %w", checkCon.Name, err)
@@ -1495,7 +1504,8 @@ func (t *tableSQLVertexGenerator) alterBaseTable(diff tableDiff) ([]Statement, e
 		deletedColumnsByName:   buildSchemaObjByNameMap(diff.columnsDiff.deletes),
 		isNewTable:             false,
 	})
-	checkConsPartialGraph, err := generatePartialGraph(checkConGenerator, diff.checkConstraintDiff)
+	ownCheckConstraintDiff, _ := splitFunctionCheckConstraints(diff.checkConstraintDiff)
+	checkConsPartialGraph, err := generatePartialGraph(checkConGenerator, ownCheckConstraintDiff)
 	if err != nil {
 		return nil, fmt.Errorf("resolving check constraints sql: %w", err)
 	}
@@ -1856,6 +1866,10 @@ func isValidNotNullCC(cc schema.CheckConstraint) bool {
 		return false
 	}
 	if !cc.IsValid {
+		return false
+	}
+	if callsFunction(cc) {
+		// The regex reads f(col) as a column, and f(col) IS NOT NULL can hold for a NULL col.
 		return false
 	}
 	return isNotNullCCRegex.MatchString(cc.Expression)
@@ -2861,12 +2875,6 @@ type checkConstraintSQLVertexGenerator struct {
 }
 
 func (csg *checkConstraintSQLVertexGenerator) Add(con schema.CheckConstraint) ([]Statement, error) {
-	// UDF's in check constraints are a bad idea. Check constraints are not re-validated
-	// if the UDF changes, so it's not really a safe practice. We won't support it for now
-	if len(con.DependsOnFunctions) > 0 {
-		return nil, fmt.Errorf("check constraints that depend on UDFs: %w", ErrNotImplemented)
-	}
-
 	var stmts []Statement
 	if !con.IsValid || csg.isNewTable {
 		stmts = append(stmts, csg.createCheckConstraintStatement(con))
@@ -2911,12 +2919,6 @@ func (csg *checkConstraintSQLVertexGenerator) createCheckConstraintStatement(con
 }
 
 func (csg *checkConstraintSQLVertexGenerator) Delete(con schema.CheckConstraint) ([]Statement, error) {
-	// We won't support deleting check constraints depending on UDF's to align with not supporting adding check
-	// constraints that depend on UDF's
-	if len(con.DependsOnFunctions) > 0 {
-		return nil, fmt.Errorf("check constraints that depend on UDFs: %w", ErrNotImplemented)
-	}
-
 	return []Statement{{
 		DDL:         dropConstraintDDL(csg.tableName, schema.EscapeIdentifier(con.Name)),
 		Timeout:     statementTimeoutDefault,
@@ -2943,8 +2945,6 @@ func (csg *checkConstraintSQLVertexGenerator) Alter(diff checkConstraintDiff) ([
 		// Technically, we could support altering expression, but I don't see the use case for it. it would require more test
 		// cases than force re-adding it, and I'm not convinced it unlocks any functionality
 		return nil, fmt.Errorf("altering check constraint to resolve the following diff %s: %w", cmp.Diff(oldCopy, diff.new), ErrNotImplemented)
-	} else if len(diff.old.DependsOnFunctions) > 0 || len(diff.new.DependsOnFunctions) > 0 {
-		return nil, fmt.Errorf("check constraints that depend on UDFs: %w", ErrNotImplemented)
 	}
 
 	stmts = append(stmts, commentDDLForAlter(commentTargetConstraint(schema.EscapeIdentifier(diff.new.Name), csg.tableName), diff.old.Description, diff.new.Description)...)
