@@ -31,6 +31,11 @@ feature areas on top of it:
 - In-place replacement of views (`CREATE OR REPLACE VIEW`) when output columns
   stay compatible, including re-creation of dependent views and ordering
   around the relations and functions the definition reads
+- A table, a view or a materialized view that becomes another of the three under
+  its old name: the old relation is dropped first, and the views and
+  `BEGIN ATOMIC` functions that keep reading the name are re-created around it.
+  Dropping a table this way carries the `DELETES_DATA` hazard, like any other
+  drop of a table; its rows are not moved into the new relation
 - Re-creation of materialized views that come back populated and with their
   indexes, including plan validation of the populated state
 - Generated columns in the schema model, plan generation and validation:
@@ -71,9 +76,12 @@ feature areas on top of it:
   policy's drop or change before the drop of a relation its old
   expression reads and its new one does not, columns added to an existing
   table in the target's physical order, except that a generated column is
-  added after the columns it reads). Known limit: a changed policy that still
-  reads a relation the plan drops and re-creates is not ordered against that
-  relation, so such a plan fails validation at the relation's `DROP`
+  added after the columns it reads). Known limits: a policy that keeps
+  reading a relation the plan drops and re-creates is not ordered against that
+  relation, and a procedure whose signature or `BEGIN ATOMIC` body names such a
+  relation is not re-created around it, so such a plan fails validation at the
+  relation's `DROP`; a plan that drops a procedure whose signature names a view
+  that becomes a table is refused with a dependency cycle
 - Policies ordered by what they name, and nothing ordered by a policy. A
   table's policies are written by one vertex per table, after the table's own
   statements and after every function and relation their expressions name; no
