@@ -1225,6 +1225,25 @@ var checkConstraintCases = []acceptanceTestCase{
 			"ALTER TABLE \"public\".\"foobar\" DROP CONSTRAINT \"pgschemadiff_tmpnn_EBESExQVRheYGRobHB0eHw\"",
 		},
 	},
+	{
+		// PostgreSQL breaks the line right after the AND when a CASE follows it, and the NOT IN list
+		// before it is a chain that has to stay nested.
+		name: "Add a check constraint with a nested chain before a CASE",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT,
+                CONSTRAINT some_check CHECK (a NOT IN (b, c) AND (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END)));
+			`,
+		},
+	},
 }
 
 func TestCheckConstraintTestCases(t *testing.T) {

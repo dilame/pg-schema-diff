@@ -611,11 +611,9 @@ func (c Column) IsCollated() bool {
 }
 
 var (
-	// The first matching group is the "CREATE [UNIQUE] INDEX ". UNIQUE is an optional match
+	// idxToConcurrentlyRegex matches the start of the statement. UNIQUE is an optional match
 	// because only UNIQUE indices will have the UNIQUE keyword in their pg_get_indexdef statement
-	//
-	// The third matching group is the rest of the statement
-	idxToConcurrentlyRegex = regexp.MustCompile("^(CREATE (UNIQUE )?INDEX )(.*)$")
+	idxToConcurrentlyRegex = regexp.MustCompile("^CREATE (UNIQUE )?INDEX ")
 )
 
 // GetIndexDefStatement is the output of pg_getindexdef. It is a `CREATE INDEX` statement that will re-create
@@ -628,7 +626,7 @@ func (i GetIndexDefStatement) ToCreateIndexConcurrently() (string, error) {
 	if !idxToConcurrentlyRegex.MatchString(string(i)) {
 		return "", fmt.Errorf("%s follows an unexpected structure", i)
 	}
-	return idxToConcurrentlyRegex.ReplaceAllString(string(i), "${1}CONCURRENTLY ${3}"), nil
+	return idxToConcurrentlyRegex.ReplaceAllString(string(i), "${0}CONCURRENTLY "), nil
 }
 
 type (
@@ -876,8 +874,8 @@ type Procedure struct {
 }
 
 var (
-	// The first matching group is the "CREATE ". The second matching group is the rest of the statement
-	triggerToOrReplaceRegex = regexp.MustCompile("^(CREATE )(.*)$")
+	// triggerToOrReplaceRegex matches the start of the statement
+	triggerToOrReplaceRegex = regexp.MustCompile("^CREATE ")
 )
 
 // GetTriggerDefStatement is the output of pg_get_triggerdef, with every OR or AND nested in the first
@@ -889,7 +887,7 @@ func (g GetTriggerDefStatement) ToCreateOrReplace() (string, error) {
 	if !triggerToOrReplaceRegex.MatchString(string(g)) {
 		return "", fmt.Errorf("%s follows an unexpected structure", g)
 	}
-	return triggerToOrReplaceRegex.ReplaceAllString(string(g), "${1}OR REPLACE ${2}"), nil
+	return triggerToOrReplaceRegex.ReplaceAllString(string(g), "${0}OR REPLACE "), nil
 }
 
 // PolicyCmd represents the polcmd value in the pg_policy system catalog.

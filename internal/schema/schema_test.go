@@ -1672,6 +1672,11 @@ func TestIdxDefStmtToCreateIdxConcurrently(t *testing.T) {
 			out:     `CREATE UNIQUE INDEX CONCURRENTLY "CREATE INDEX ON" ON public.foobar USING btree (foo)`,
 		},
 		{
+			name:    "definition over several lines",
+			defStmt: "CREATE INDEX foobar ON public.foobar USING btree (foo) WHERE (NOT\nCASE bar\n    WHEN 'a'::text THEN true\nEND)",
+			out:     "CREATE INDEX CONCURRENTLY foobar ON public.foobar USING btree (foo) WHERE (NOT\nCASE bar\n    WHEN 'a'::text THEN true\nEND)",
+		},
+		{
 			name:      "case sensitive",
 			defStmt:   `CREATE uNIQUE INDEX foobar ON public.foobar USING btree (foo)`,
 			expectErr: true,
@@ -1720,6 +1725,11 @@ func TestTriggerDefStmtToCreateOrReplace(t *testing.T) {
 			name:      "errors with random start character",
 			defStmt:   "ALTER TRIGGER CREATE TRIGGER some_trigger BEFORE UPDATE ON public.foo FOR EACH ROW WHEN ((old.* IS DISTINCT FROM new.*)) EXECUTE FUNCTION increment_version()",
 			expectErr: true,
+		},
+		{
+			name:    "definition over several lines",
+			defStmt: "CREATE TRIGGER foobar AFTER UPDATE ON public.foobar FOR EACH ROW WHEN (\nCASE new.bar\n    WHEN 'a'::text THEN true\nEND) EXECUTE FUNCTION track()",
+			out:     "CREATE OR REPLACE TRIGGER foobar AFTER UPDATE ON public.foobar FOR EACH ROW WHEN (\nCASE new.bar\n    WHEN 'a'::text THEN true\nEND) EXECUTE FUNCTION track()",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

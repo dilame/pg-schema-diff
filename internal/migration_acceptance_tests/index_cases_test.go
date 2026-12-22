@@ -871,6 +871,142 @@ var indexAcceptanceTestCases = []acceptanceTestCase{
 			diff.MigrationHazardTypeIndexBuild,
 		},
 	},
+	{
+		// PostgreSQL prints a CASE over several lines, so the definition of such an index is not one line.
+		name: "Add indexes whose definitions span several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+            CREATE UNIQUE INDEX foobar_closed_key ON foobar (id, (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END));
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexBuild,
+		},
+	},
+	{
+		name:         "Add an index whose definition spans several lines together with its table",
+		oldSchemaDDL: nil,
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+	},
+	{
+		name: "Change the predicate of an index whose definition spans several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'paused' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexDropped,
+			diff.MigrationHazardTypeIndexBuild,
+		},
+	},
+	{
+		name: "Drop an index whose definition spans several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexDropped,
+		},
+	},
+	{
+		name: "Keep indexes whose definitions span several lines",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+            CREATE UNIQUE INDEX foobar_closed_key ON foobar (id, (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END));
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE NOT (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+            CREATE UNIQUE INDEX foobar_closed_key ON foobar (id, (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END));
+			`,
+		},
+		expectEmptyPlan: true,
+	},
+	{
+		// PostgreSQL breaks the line right after the OR when a CASE follows it, and the IN list before it
+		// is a chain that has to stay nested.
+		name: "Add an index whose predicate has a nested chain before a CASE",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE a IN (b, c) OR (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexBuild,
+		},
+	},
 }
 
 func TestIndexTestCases(t *testing.T) {
