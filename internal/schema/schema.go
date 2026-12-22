@@ -614,8 +614,9 @@ var (
 	// The first matching group is the "CREATE [UNIQUE] INDEX ". UNIQUE is an optional match
 	// because only UNIQUE indices will have the UNIQUE keyword in their pg_get_indexdef statement
 	//
-	// The third matching group is the rest of the statement
-	idxToConcurrentlyRegex = regexp.MustCompile("^(CREATE (UNIQUE )?INDEX )(.*)$")
+	// The third matching group is the rest of the statement. It can span several lines, because
+	// PostgreSQL prints some expressions, such as a CASE, over more than one.
+	idxToConcurrentlyRegex = regexp.MustCompile("(?s)^(CREATE (UNIQUE )?INDEX )(.*)$")
 )
 
 // GetIndexDefStatement is the output of pg_getindexdef. It is a `CREATE INDEX` statement that will re-create
@@ -876,8 +877,10 @@ type Procedure struct {
 }
 
 var (
-	// The first matching group is the "CREATE ". The second matching group is the rest of the statement
-	triggerToOrReplaceRegex = regexp.MustCompile("^(CREATE )(.*)$")
+	// The first matching group is the "CREATE ". The second matching group is the rest of the statement,
+	// which can span several lines, because PostgreSQL prints some expressions, such as a CASE, over
+	// more than one.
+	triggerToOrReplaceRegex = regexp.MustCompile("(?s)^(CREATE )(.*)$")
 )
 
 // GetTriggerDefStatement is the output of pg_get_triggerdef, with every OR or AND nested in the first
