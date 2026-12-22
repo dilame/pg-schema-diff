@@ -985,6 +985,28 @@ var indexAcceptanceTestCases = []acceptanceTestCase{
 		},
 		expectEmptyPlan: true,
 	},
+	{
+		// PostgreSQL breaks the line right after the OR when a CASE follows it, and the IN list before it
+		// is a chain that has to stay nested.
+		name: "Add an index whose predicate has a nested chain before a CASE",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+            CREATE INDEX foobar_open_idx ON foobar (id) WHERE a IN (b, c) OR (CASE status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END);
+			`,
+		},
+		expectedHazardTypes: []diff.MigrationHazardType{
+			diff.MigrationHazardTypeIndexBuild,
+		},
+	},
 }
 
 func TestIndexTestCases(t *testing.T) {

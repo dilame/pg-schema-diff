@@ -1219,6 +1219,33 @@ var triggerAcceptanceTestCases = []acceptanceTestCase{
 		},
 		expectEmptyPlan: true,
 	},
+	{
+		// PostgreSQL breaks the line right after the OR when a CASE follows it, and the IN list before it
+		// is a chain that has to stay nested.
+		name: "Create a trigger whose condition has a nested chain before a CASE",
+		oldSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+			`,
+		},
+		newSchemaDDL: []string{
+			`
+            CREATE TABLE foobar(id INT, a INT, b INT, c INT, status TEXT);
+            CREATE FUNCTION track() RETURNS TRIGGER
+                LANGUAGE plpgsql
+                AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER foobar_track AFTER UPDATE ON foobar FOR EACH ROW
+                WHEN (NEW.a IN (OLD.b, OLD.c) OR (CASE NEW.status
+                WHEN 'open' THEN false
+                WHEN 'closed' THEN true
+                END))
+                EXECUTE FUNCTION track();
+			`,
+		},
+	},
 }
 
 func TestTriggerTestCases(t *testing.T) {

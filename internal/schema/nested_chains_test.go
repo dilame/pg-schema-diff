@@ -48,6 +48,11 @@ func TestKeepNestedChains(t *testing.T) {
 			want: "CREATE TRIGGER t AFTER UPDATE ON public.t FOR EACH ROW WHEN (((old.a IS DISTINCT FROM new.a) OR (old.b IS DISTINCT FROM new.b) OR (old.c IS DISTINCT FROM new.c))) EXECUTE FUNCTION f()",
 		},
 		{
+			name: "a chain before a CASE, which starts a line of its own",
+			in:   "(((a = b) OR (a = c)) OR\nCASE d\n    WHEN 1 THEN true\nEND)",
+			want: "(((a = b) OR (a = c))::boolean OR\nCASE d\n    WHEN 1 THEN true\nEND)",
+		},
+		{
 			name: "a bare expression",
 			in:   "(((a = b) OR (a = c)) OR (a = d))",
 			want: "(((a = b) OR (a = c))::boolean OR (a = d))",
