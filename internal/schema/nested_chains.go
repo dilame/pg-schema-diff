@@ -127,29 +127,23 @@ func isIdentifierByte(b byte) bool {
 	return b == '_' || b == '$' || b >= 0x80 || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// chainSeparators are the operators whose chains the grammar flattens.
-var chainSeparators = []string{" OR ", " AND "}
+// chainSeparators match the operators whose chains the grammar flattens. PostgreSQL prints a line break
+// instead of a space after the operator when a CASE follows it.
+var chainSeparators = []*regexp.Regexp{regexp.MustCompile(` OR\s`), regexp.MustCompile(` AND\s`)}
 
 // render prints the group's content, casting the first operand of a chain to boolean when that
-// operand is a chain of the same operator.
+// operand is a chain of the same operator. Everything after that operand is printed as it was read.
 func (g *deparsedGroup) render() string {
 	for _, sep := range chainSeparators {
 		operands := g.splitTopLevel(sep)
 		if len(operands) < 2 {
 			continue
 		}
-		var b strings.Builder
-		for i, operand := range operands {
-			if i > 0 {
-				b.WriteString(sep)
-			}
-			if nested := operand.onlyGroup(); i == 0 && nested != nil && len(nested.splitTopLevel(sep)) > 1 {
-				b.WriteString("(" + nested.render() + ")::boolean")
-				continue
-			}
-			b.WriteString(operand.renderParts())
+		if nested := operands[0].onlyGroup(); nested != nil && len(nested.splitTopLevel(sep)) > 1 {
+			rest := &deparsedGroup{parts: g.parts[1:]}
+			return "(" + nested.render() + ")::boolean" + rest.renderParts()
 		}
-		return b.String()
+		return g.renderParts()
 	}
 	return g.renderParts()
 }
@@ -169,9 +163,9 @@ func (g *deparsedGroup) renderParts() string {
 	return b.String()
 }
 
-// splitTopLevel splits the group's parts at every occurrence of sep in its unquoted text. Each
+// splitTopLevel splits the group's parts at every match of sep in its unquoted text. Each
 // operand is returned as a group of its own parts.
-func (g *deparsedGroup) splitTopLevel(sep string) []*deparsedGroup {
+func (g *deparsedGroup) splitTopLevel(sep *regexp.Regexp) []*deparsedGroup {
 	operands := []*deparsedGroup{{}}
 	for _, p := range g.parts {
 		if p.group != nil || p.quoted {
@@ -179,7 +173,7 @@ func (g *deparsedGroup) splitTopLevel(sep string) []*deparsedGroup {
 			last.parts = append(last.parts, p)
 			continue
 		}
-		pieces := strings.Split(p.text, sep)
+		pieces := sep.Split(p.text, -1)
 		for i, piece := range pieces {
 			if i > 0 {
 				operands = append(operands, &deparsedGroup{})
