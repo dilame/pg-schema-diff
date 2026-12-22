@@ -185,7 +185,7 @@ func runTest(t *testing.T, tc acceptanceTestCase) {
 		}
 		return
 	}
-	// Partitioned tables are not supported by this fork (see the README). The inherited
+	// Partitioned tables are not supported by the tool (see the README). The inherited
 	// partition cases document the shapes the tool must refuse, so they assert the explicit
 	// "not supported" error instead of a plan.
 	if declaresPartitionedTables(tc.oldSchemaDDL) || declaresPartitionedTables(tc.newSchemaDDL) {
@@ -265,7 +265,7 @@ func canonicalizeViewDeparseQualifiers(ddl string) string {
 }
 
 // declaresPartitionedTables reports whether the DDL declares a partitioned table, one of its
-// partitions, or attaches a partition. The fork refuses such schemas; see the README.
+// partitions, or attaches a partition. The tool refuses such schemas; see the README.
 func declaresPartitionedTables(ddl []string) bool {
 	for _, stmt := range ddl {
 		upper := strings.ToUpper(stmt)

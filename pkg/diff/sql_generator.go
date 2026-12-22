@@ -235,7 +235,7 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 	old = old.Normalize()
 	new = new.Normalize()
 
-	// The fork does not support partitioned tables (see the README): refuse them explicitly
+	// The tool does not support partitioned tables (see the README): refuse them explicitly
 	// instead of emitting a plan for a shape the project does not use and does not test.
 	if err := refusePartitionedTables(old, new); err != nil {
 		return schemaDiff{}, false, err
@@ -589,7 +589,7 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 }
 
 // refusePartitionedTables returns an error when either schema contains a partitioned table or one
-// of its partitions. The fork does not support partitioned tables, so a plan against such a schema
+// of its partitions. The tool does not support partitioned tables, so a plan against such a schema
 // is refused explicitly instead of being generated and validated for a shape the project does not
 // use.
 func refusePartitionedTables(schemas ...schema.Schema) error {

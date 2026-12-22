@@ -614,7 +614,7 @@ func planToSql(plan diff.Plan) string {
 	sb := strings.Builder{}
 	for i, stmt := range plan.Statements {
 		sb.WriteString("/*\n")
-		sb.WriteString(fmt.Sprintf("Statement %d\n", i))
+		sb.WriteString(fmt.Sprintf("Statement %d\n", getDisplayableStmtIdx(i)))
 		if len(stmt.Hazards) > 0 {
 			for _, hazard := range stmt.Hazards {
 				sb.WriteString(fmt.Sprintf("  - %s\n", hazardToPrettyS(hazard)))

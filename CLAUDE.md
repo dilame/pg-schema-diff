@@ -1,99 +1,38 @@
 # Postgres Migration Planner (PGMP)
 
-A declarative schema migration tool for PostgreSQL. It reads the schema you declare and the database as it is, and plans the SQL that takes the database to the declaration, keeping it online where PostgreSQL allows. The command is `pgmp`.
-
-## Project Overview
-
-**Problem Solved**: Developers declare their desired database schema in DDL files, and the tool automatically generates safe, optimized migration SQL that minimizes downtime and locks.
-
-**Key Features**:
-- Computes diffs between schemas (DDL files, databases, or directories)
-- Generates SQL using native Postgres online operations (concurrent index builds, online constraint validation)
-- Provides hazard warnings for dangerous operations
-- Validates migration plans against temporary databases before execution
+Command `pgmp`, Go module `github.com/dilame/postgres-migration-planner`. What it does, its features, install, command line and library: [README.md](README.md). Behaviour rules (what a plan does, refuses and cannot see): [docs/](docs). Set-up, tests, lint, code generation and the steps for a new kind of object: [CONTRIBUTING.md](CONTRIBUTING.md). Nothing from those files is repeated here.
 
 ## Directory Structure
 
 ```
-cmd/pgmp/               # CLI entry point (Cobra-based)
-├── plan_cmd.go         # 'plan' subcommand - generates migration SQL
-├── apply_cmd.go        # 'apply' subcommand - applies migrations
-├── flags.go            # Flag parsing and DB connection handling
-
-pkg/                    # Public API packages
-├── diff/               # Core diffing and plan generation (main library interface)
-├── tempdb/             # Temporary database factory for plan validation
+cmd/pgmp/               # Command line (Cobra): plan, apply, dump, version
+pkg/
+├── diff/               # Plan generation and validation (the library interface);
+│                       # one *_sql_generator.go per kind of object, sql_generator.go
+│                       # holds buildSchemaDiff and the shared generators
+├── tempdb/             # Temporary database factory used to validate plans
+├── schema/             # Public schema API (schema hash)
 ├── log/                # Logging interface
-├── schema/             # Public schema API wrapper
-├── sqldb/              # Database queryable interface
-
-internal/               # Internal implementation
-├── schema/             # Complete schema representation types (schema.go is 46KB)
-├── queries/            # SQL queries via sqlc for schema introspection
-├── migration_acceptance_tests/  # Comprehensive test suite 
-├── pgengine/           # Postgres engine management for tests
-├── pgdump/             # pg_dump integration
-├── graph/              # Dependency graph for statement ordering
-
-docs/                   # Behaviour rules: what a plan does, refuses and cannot see
+└── sqldb/              # Queryable database interface
+internal/
+├── schema/             # The schema model and how it is read from a database
+├── queries/            # sqlc queries that read the schema (edit queries.sql, then make sqlc)
+├── graph/              # Dependency graph that orders statements
+├── pgdump/             # pg_dump integration (the dump command)
+├── pgengine/           # PostgreSQL servers started by the tests
+├── pgidentifier/       # Identifier checks and generated identifier parts
+├── concurrent/, set/, util/   # Small helpers
+└── migration_acceptance_tests/  # One *_cases_test.go per kind of object
+docs/                   # Behaviour rules
 ```
 
-## Key Packages
+## Acceptance test cases
 
-### pkg/diff/ - Core Diffing Engine
-- `plan_generator.go`: Orchestrates plan generation and validation
-- `sql_generator.go`: Generates SQL statements for all object types (2,700+ lines)
-- `sql_graph.go`: Dependency graph for correct statement ordering
-- `schema_source.go`: Schema sources (DDL files, database, directories)
+Each case is an old schema, a new schema and what the plan must be:
 
-### internal/schema/ - Schema Representation
-Core types in `schema.go`:
-- `Schema`: Top-level container for all database objects
-- `Table`: Tables with columns, constraints, policies, triggers
-- `Index`: Index definitions including partial indexes and expressions
-- `Column`, `ForeignKeyConstraint`, `CheckConstraint`, `View`, `Function`, etc.
-
-### internal/queries/ - Database Queries
-Uses **sqlc** for type-safe SQL queries. To modify:
-1. Edit `queries.sql`
-2. Run `make sqlc` to regenerate `queries.sql.go`
-
-## Development Commands
-
-```bash
-# Run all tests (requires Docker or local Postgres)
-go test -v -race ./... -timeout 30m
-
-# Run specific acceptance tests
-go test -v ./internal/migration_acceptance_tests/... -run TestIndexAcceptance
-
-# Lint
-make lint
-
-# Fix lint issues
-make lint_fix
-
-# Regenerate sqlc code
-make sqlc
-
-# Tidy dependencies
-make go_mod_tidy
-```
-
-## Testing
-
-### Acceptance Tests
-Located in `internal/migration_acceptance_tests/`. Each test file covers specific features:
-- `index_cases_test.go`: Index operations
-- `table_cases_test.go`: Table operations
-- `column_cases_test.go`: Column operations
-- `check_constraint_cases_test.go`, `foreign_key_constraint_cases_test.go`: Constraints
-- `view_cases_test.go`, `function_cases_test.go`, `trigger_cases_test.go`, etc.
-
-Test case structure:
 ```go
 acceptanceTestCase{
-    name:                 "test name",
+    name:                "test name",
     oldSchemaDDL:        []string{"CREATE TABLE ..."},
     newSchemaDDL:        []string{"CREATE TABLE ... (modified)"},
     expectedHazardTypes: []diff.MigrationHazardType{...},
@@ -103,110 +42,9 @@ acceptanceTestCase{
 }
 ```
 
-### Running Tests with Docker
-```bash
-docker build -f build/Dockerfile.test --build-arg PG_VERSION=15 -t pgmp-test-runner .
-docker run pgmp-test-runner
-```
+Run one file, for example `go test ./internal/migration_acceptance_tests/... -run TestIndexTestCases`.
 
-## Key Concepts
+## Conventions
 
-### Migration Hazards
-Operations are flagged with hazard types (all twelve are listed in `docs/migration-hazards-what-each-type-means-and-when-a-plan-carries-it.md`):
-- `MigrationHazardTypeAcquiresAccessExclusiveLock`: Full table lock
-- `MigrationHazardTypeDeletesData`: Potential data loss
-- `MigrationHazardTypeIndexBuild`: Performance impact during build
-- `MigrationHazardTypeIndexDropped`: Query performance may degrade
-- `MigrationHazardTypeCorrectness`: Potential correctness issues
-
-### Plan and Statements
-```go
-type Plan struct {
-    Statements        []Statement
-    CurrentSchemaHash string  // For validation before applying
-}
-
-type Statement struct {
-    DDL         string           // SQL to execute
-    Timeout     time.Duration    // statement_timeout
-    LockTimeout time.Duration    // lock_timeout
-    Hazards     []MigrationHazard
-}
-```
-
-### Online Migration Techniques
-- **Concurrent Index Building**: `CREATE INDEX CONCURRENTLY`
-- **Online Index Replacement**: Rename old, build new concurrently, drop old
-- **Online NOT NULL**: Uses check constraints temporarily
-- **Online Constraint Validation**: Add as `NOT VALID`, validate separately
-
-## CLI Usage
-
-```bash
-# Generate migration plan (from database to DDL files)
-pgmp plan \
-    --from-dsn "postgres://user:pass@localhost:5432/mydb" \
-    --to-dir ./schema
-
-# Generate plan between two databases
-pgmp plan \
-    --from-dsn "postgres://..." \
-    --to-dsn "postgres://..."
-
-# Apply migration (requires hazard approval)
-pgmp apply \
-    --from-dsn "postgres://user:pass@localhost:5432/mydb" \
-    --to-dir ./schema \
-    --allow-hazards INDEX_BUILD,ACQUIRES_ACCESS_EXCLUSIVE_LOCK
-
-# Output formats: sql (default), json, pretty
-pgmp plan --from-dsn "..." --to-dir ./schema --output-format json
-```
-
-## Library Usage
-
-```go
-import (
-    "github.com/dilame/postgres-migration-planner/pkg/diff"
-    "github.com/dilame/postgres-migration-planner/pkg/tempdb"
-)
-
-// Create temp database factory for plan validation
-tempDbFactory, _ := tempdb.NewOnInstanceFactory(ctx, func(ctx context.Context, dbName string) (*sql.DB, error) {
-    return sql.Open("postgres", fmt.Sprintf(".../%s", dbName))
-})
-
-// Define schema sources
-currentSchema := diff.DBSchemaSource(db)  // db is *sql.DB or sqldb.Queryable
-targetSchema, _ := diff.DirSchemaSource([]string{"./schema"})  // returns (SchemaSource, error)
-
-// Generate plan
-plan, _ := diff.Generate(ctx, currentSchema, targetSchema,
-    diff.WithTempDbFactory(tempDbFactory),
-)
-
-// Apply statements (set timeouts before each statement)
-for _, stmt := range plan.Statements {
-    conn.ExecContext(ctx, fmt.Sprintf("SET SESSION statement_timeout = %d", stmt.Timeout.Milliseconds()))
-    conn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_timeout = %d", stmt.LockTimeout.Milliseconds()))
-    conn.ExecContext(ctx, stmt.ToSQL())
-}
-```
-
-## Code Patterns
-
-### Adding New Schema Object Support
-1. Add type to `internal/schema/schema.go`
-2. Add query to `internal/queries/queries.sql`, run `make sqlc`
-3. Update schema fetching logic, schema structs, and tests in `internal/schema`
-4. Add diffing logic in `pkg/diff/diff.go`
-5. Add SQL generation logic in `pkg/diff/x_sql_generator.go`
-6. Add acceptance tests in `internal/migration_acceptance_tests/`
-
-### Error Handling
-Use `fmt.Errorf` with `%w` for error wrapping. Functions return `error` as last return value.
-
-### Testing Conventions
-- Use `testify/assert` and `testify/require`
-- Acceptance tests use shared Postgres via `pgengine`
-- Test cases are typically table-driven
+- Wrap errors with `fmt.Errorf` and `%w`; the error is the last return value.
+- Tests use `testify/assert` and `testify/require`, are table-driven, and share PostgreSQL servers through `pgengine`.

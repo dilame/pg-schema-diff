@@ -43,7 +43,7 @@ Ask for the plan:
 ```
 $ pgmp plan --from-dsn "postgres://postgres:postgres@localhost:5432/shop" --to-dir ./schema
 /*
-Statement 0
+Statement 1
   - INDEX_BUILD: This might affect database performance. Concurrent index builds require a non-trivial amount of CPU, potentially affecting database performance. They also can take a while but do not lock out writes.
 */
 SET SESSION statement_timeout = 1200000;
@@ -51,7 +51,7 @@ SET SESSION lock_timeout = 3000;
 CREATE UNIQUE INDEX CONCURRENTLY users_email_idx ON public.users USING btree (email);
 
 /*
-Statement 1
+Statement 2
   - DELETES_DATA: Deletes all values in the column
 */
 SET SESSION statement_timeout = 3000;
@@ -59,14 +59,14 @@ SET SESSION lock_timeout = 3000;
 ALTER TABLE "public"."users" DROP COLUMN "nickname";
 
 /*
-Statement 2
+Statement 3
 */
 SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
 ALTER TABLE "public"."orders" ADD CONSTRAINT "orders_user_id_fkey" FOREIGN KEY (user_id) REFERENCES users(id) NOT VALID;
 
 /*
-Statement 3
+Statement 4
 */
 SET SESSION statement_timeout = 3000;
 SET SESSION lock_timeout = 3000;
