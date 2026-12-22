@@ -334,12 +334,7 @@ type tablePolicyChanges struct {
 }
 
 func buildTablePolicyChanges(diff tableDiff) tablePolicyChanges {
-	typeChangedColumns := make(map[string]bool)
-	for _, columnDiff := range diff.columnsDiff.alters {
-		if changesColumnType(columnDiff.old, columnDiff.new) {
-			typeChangedColumns[columnDiff.old.Name] = true
-		}
-	}
+	typeChangedColumns := typeChangedColumnNames(diff)
 	readsTypeChangedColumn := func(p schema.Policy) bool {
 		for _, column := range p.Columns {
 			if typeChangedColumns[column] {
