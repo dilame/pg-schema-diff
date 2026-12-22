@@ -499,10 +499,11 @@ func buildSchemaDiff(old, new schema.Schema, recreatedViews map[string]bool) (sc
 
 	// A relation the plan re-creates (a view or materialized view dropped and created again, or a
 	// table that becomes one of them under its name) cannot be dropped while a SQL-standard function
-	// body reads it: PostgreSQL records that dependency and refuses the DROP. Such functions are re-created around the relation too (their generator orders
-	// the drop before, and the create after, every relation they read). Re-creating a function can
-	// make the views that call it need re-creation, and a re-created view can in turn require more
-	// functions, so repeat until nothing changes.
+	// body reads it: PostgreSQL records that dependency and refuses the DROP. Such functions are
+	// re-created around the relation too (their generator orders the drop before, and the create
+	// after, every relation they read). Re-creating a function can make the views that call it need
+	// re-creation, and a re-created view can in turn require more functions, so repeat until nothing
+	// changes.
 	replacedTables := tablesReplacedByViews(tableDiffs.deletes, new)
 	for {
 		viewDiffs, materializedViewDiffs = cascadeRecreatedRelationViews(viewDiffs, materializedViewDiffs, functionDiffs)
