@@ -1,5 +1,10 @@
 # Postgres Migration Planner (PGMP)
 
+> **This repository has moved to <https://github.com/postgres-migration-planner/pgmp> and is archived.**
+> Versions up to `v1.1.0` are here. From `v1.2.0` on, the Go module is
+> `github.com/postgres-migration-planner/pgmp`, and the documentation is at
+> <https://postgres-migration-planner.github.io/>.
+
 [![run_tests](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml/badge.svg)](https://github.com/dilame/postgres-migration-planner/actions/workflows/run-tests.yaml)
 
 Postgres Migration Planner plans migrations for PostgreSQL databases. You
