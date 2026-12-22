@@ -236,8 +236,8 @@ func createPlanOptionsFlags(cmd *cobra.Command) *planOptionsFlags {
 		&flags.insertStatements,
 		"insert-statement", "s", nil,
 		fmt.Sprintf(
-			"'%s=<index> %s=\"<statement>\" %s=<duration> %s=<duration>' values. Will insert the statement at the index in the "+
-				"generated plan. This follows normal insert semantics. Example: -s '%s=1 %s=\"SELECT pg_sleep(5)\" %s=5s %s=1s'",
+			"'%s=<position> %s=\"<statement>\" %s=<duration> %s=<duration>' values. Will insert the statement so that it becomes "+
+				"statement <position> of the printed plan; positions count from 1 and one past the last statement appends. Example: -s '%s=1 %s=\"SELECT pg_sleep(5)\" %s=5s %s=1s'",
 			indexInsertStatementKey, statementInsertStatementKey, statementTimeoutInsertStatementKey, lockTimeoutInsertStatementKey,
 			indexInsertStatementKey, statementInsertStatementKey, statementTimeoutInsertStatementKey, lockTimeoutInsertStatementKey,
 		),
@@ -529,8 +529,14 @@ func applyPlanModifiers(
 		plan = plan.ApplyLockTimeoutModifier(ltm.regex, ltm.timeout)
 	}
 	for _, is := range config.insertStatements {
+		// The flag counts statements from 1, like every printed statement number; the library counts from 0.
+		if is.index < 1 || is.index > len(plan.Statements)+1 {
+			return diff.Plan{}, fmt.Errorf(
+				"inserting %+v: index must be from 1 to %d (1 is the first statement, %d appends)",
+				is, len(plan.Statements)+1, len(plan.Statements)+1)
+		}
 		var err error
-		plan, err = plan.InsertStatement(is.index, diff.Statement{
+		plan, err = plan.InsertStatement(getLibraryStmtIdx(is.index), diff.Statement{
 			DDL:         is.ddl,
 			Timeout:     is.timeout,
 			LockTimeout: is.lockTimeout,

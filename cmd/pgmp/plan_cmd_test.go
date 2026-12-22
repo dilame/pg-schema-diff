@@ -4,7 +4,47 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/dilame/postgres-migration-planner/pkg/diff"
+	"github.com/stretchr/testify/require"
 )
+
+// The position of --insert-statement counts from 1, like the printed statement numbers: it becomes statement N of
+// the printed plan, one past the last appends, and 0 or anything further is refused with the allowed range.
+func TestInsertStatementPositionCountsFromOne(t *testing.T) {
+	existing := func() diff.Plan {
+		return diff.Plan{Statements: []diff.Statement{{DDL: "A"}, {DDL: "B"}}}
+	}
+	ddls := func(plan diff.Plan) []string {
+		var out []string
+		for _, stmt := range plan.Statements {
+			out = append(out, stmt.DDL)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		position    int
+		expectedDDL []string
+		expectedErr string
+	}{
+		{position: 1, expectedDDL: []string{"X", "A", "B"}},
+		{position: 2, expectedDDL: []string{"A", "X", "B"}},
+		{position: 3, expectedDDL: []string{"A", "B", "X"}},
+		{position: 0, expectedErr: "index must be from 1 to 3"},
+		{position: 4, expectedErr: "index must be from 1 to 3"},
+	} {
+		plan, err := applyPlanModifiers(existing(), planOptions{
+			insertStatements: []insertStatement{{index: tc.position, ddl: "X"}},
+		})
+		if tc.expectedErr != "" {
+			require.ErrorContains(t, err, tc.expectedErr, "position %d", tc.position)
+			continue
+		}
+		require.NoError(t, err, "position %d", tc.position)
+		require.Equal(t, tc.expectedDDL, ddls(plan), "position %d", tc.position)
+		require.Equal(t, "X", plan.Statements[tc.position-1].DDL)
+	}
+}
 
 func (suite *cmdTestSuite) TestPlanCmd() {
 	type testCase struct {
