@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"time"
+
 	"github.com/dilame/postgres-migration-planner/internal/pgdump"
 	"github.com/dilame/postgres-migration-planner/internal/pgengine"
 )
@@ -86,4 +91,45 @@ func (suite *cmdTestSuite) TestApplyCmd() {
 			suite.Equal(expectedDbDump, fromDbDump)
 		})
 	}
+}
+
+// A statement that cannot get its lock has to fail by its lock timeout, which is far shorter than its
+// statement timeout here. Another session holds a lock that conflicts with the statement, so the
+// statement waits until one of the two timeouts ends it.
+func (suite *cmdTestSuite) TestApplyCmdWaitsForALockOnlyAsLongAsItsLockTimeout() {
+	fromDb := tempDbWithSchema(suite.T(), suite.pgEngine, []string{"CREATE TABLE foobar();"})
+
+	holderPool, err := sql.Open("pgx", fromDb.GetDSN())
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { suite.NoError(holderPool.Close()) })
+	holderConn, err := holderPool.Conn(context.Background())
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { suite.NoError(holderConn.Close()) })
+	holderTx, err := holderConn.BeginTx(context.Background(), nil)
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { _ = holderTx.Rollback() })
+	// ACCESS SHARE conflicts with the ACCESS EXCLUSIVE lock of ALTER TABLE and blocks nothing else, so
+	// reading the schema is not held up.
+	_, err = holderTx.Exec("LOCK TABLE foobar IN ACCESS SHARE MODE")
+	suite.Require().NoError(err)
+
+	rootCmd := buildRootCmd()
+	rootCmd.SetArgs(append([]string{
+		"apply",
+		"--skip-confirm-prompt",
+		"--from-dsn", fromDb.GetDSN(),
+		"--statement-timeout-modifier", `pattern="ADD COLUMN" timeout=6s`,
+		"--lock-timeout-modifier", `pattern="ADD COLUMN" timeout=300ms`,
+	}, tempSchemaDirDArg("to-dir", []string{"CREATE TABLE foobar(id int);"})(suite.T())...))
+	rootCmd.SetOut(&bytes.Buffer{})
+	rootCmd.SetErr(&bytes.Buffer{})
+
+	start := time.Now()
+	err = rootCmd.Execute()
+	elapsed := time.Since(start)
+
+	suite.Require().Error(err)
+	suite.ErrorContains(err, "canceling statement due to lock timeout")
+	suite.NotContains(err.Error(), "canceling statement due to statement timeout")
+	suite.Less(elapsed, 5*time.Second, "the statement waited for its statement timeout instead of its lock timeout")
 }

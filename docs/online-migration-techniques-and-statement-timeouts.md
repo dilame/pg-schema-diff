@@ -57,7 +57,7 @@ ignored.
 ## Statement and lock timeouts
 
 Every statement carries its own `statement_timeout` and `lock_timeout`, and the
-`sql` output sets them before the statement.
+`sql` output and `apply` set them before the statement.
 
 | Statement | Statement timeout | Lock timeout |
 |---|---|---|
