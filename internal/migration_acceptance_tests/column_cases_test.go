@@ -1501,6 +1501,13 @@ var columnAcceptanceTestCases = []acceptanceTestCase{
 		expectedPlanErrorIs:       diff.ErrNotImplemented,
 		expectedPlanErrorContains: "generated column \"scaled_id\"",
 	},
+	{
+		// No statement of the plan names the sequence, so the migrated schema has another one.
+		name:                      "refuse an identity whose sequence the target names",
+		oldSchemaDDL:              []string{`CREATE TABLE foobar(id INT NOT NULL);`},
+		newSchemaDDL:              []string{`CREATE TABLE foobar(id INT GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME custom_seq));`},
+		expectedPlanErrorContains: "custom_seq",
+	},
 }
 
 func TestColumnTestCases(t *testing.T) {

@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
-	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v4/stdlib"
@@ -285,98 +283,53 @@ func assertValidPlan(ctx context.Context,
 	plan Plan,
 	planOptions *planOptions,
 ) error {
-	var migratedSchema, expectedSchema schema.Schema
+	var migratedSchema schema.Schema
+	if err := withTempDb(ctx, tempDbFactory, planOptions.logger, func(tempDb *tempdb.Database) error {
+		if err := setSchemaForEmptyDatabase(ctx, tempDb, currentSchema, planOptions); err != nil {
+			return fmt.Errorf("inserting schema in temporary database: %w", err)
+		}
 
-	// A temporary database is dropped in the background as soon as the branch that read it is done,
-	// so the drop runs while the other branch or the final comparison still works. The plan is not
-	// returned before every drop has finished: a database left behind would outlive the plan.
-	drops := &tempDbDrops{logger: planOptions.logger}
-	defer drops.wait()
+		if err := executeStatementsIgnoreTimeouts(ctx, tempDb.ConnPool, plan.Statements); err != nil {
+			return fmt.Errorf("running migration plan: %w", err)
+		}
+		if err := assertRoutineBodiesCompile(ctx, tempDb.ConnPool, routinesDefinedBy(plan.Statements)); err != nil {
+			return fmt.Errorf("checking the bodies of the routines the plan creates: %w", err)
+		}
 
-	// Validation builds two temporary databases. The first reconstructs the current schema and
-	// applies the plan to it. The second reconstructs the target schema so the migrated schema can be
-	// compared with the target's re-created form. Neither
-	// reads what the other writes, and both are rebuilt from schemas already in memory, so they run
-	// at the same time; a failure in either cancels the other through the shared context.
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		return withTempDb(gctx, tempDbFactory, planOptions.logger, drops, func(tempDb *tempdb.Database) error {
-			if err := setSchemaForEmptyDatabase(gctx, tempDb, currentSchema, planOptions); err != nil {
-				return fmt.Errorf("inserting schema in temporary database: %w", err)
-			}
-
-			if err := executeStatementsIgnoreTimeouts(gctx, tempDb.ConnPool, plan.Statements); err != nil {
-				return fmt.Errorf("running migration plan: %w", err)
-			}
-			if err := assertRoutineBodiesCompile(gctx, tempDb.ConnPool, routinesDefinedBy(plan.Statements)); err != nil {
-				return fmt.Errorf("checking the bodies of the routines the plan creates: %w", err)
-			}
-
-			var err error
-			migratedSchema, err = schemaFromTempDb(gctx, tempDb, planOptions)
-			if err != nil {
-				return fmt.Errorf("fetching schema from migrated database: %w", err)
-			}
-			return nil
-		})
-	})
-	g.Go(func() error {
-		// Clear privileges before reconstructing, as the comparison always has: the create-and-read
-		// cycle must not try to emit privilege statements for roles the temporary database lacks.
 		var err error
-		expectedSchema, err = schemaFromFreshTempDb(gctx, tempDbFactory, drops, clearSkippedPrivileges(newSchema), planOptions)
+		migratedSchema, err = schemaFromTempDb(ctx, tempDb, planOptions)
 		if err != nil {
-			return fmt.Errorf("inserting target schema in temporary database: %w", err)
+			return fmt.Errorf("fetching schema from migrated database: %w", err)
 		}
 		return nil
-	})
-	if err := g.Wait(); err != nil {
+	}); err != nil {
 		return err
 	}
 
-	return assertMigratedSchemaMatchesExpected(migratedSchema, expectedSchema, planOptions)
+	return assertMigratedSchemaMatchesTarget(migratedSchema, newSchema, planOptions)
 }
 
-// withTempDb creates a temporary database, caps its connections and hands the drop to drops after
-// fn returns.
+// withTempDb creates a temporary database, caps its connections and drops it after fn returns.
 func withTempDb(
 	ctx context.Context,
 	tempDbFactory tempdb.Factory,
 	logger log.Logger,
-	drops *tempDbDrops,
 	fn func(*tempdb.Database) error,
 ) error {
 	tempDb, err := tempDbFactory.Create(ctx)
 	if err != nil {
 		return err
 	}
-	defer drops.drop(ctx, tempDb)
+	defer func() {
+		if err := tempDb.Close(ctx); err != nil {
+			logger.Errorf("an error occurred while dropping the temp database: %s", err)
+		}
+	}()
 	// Set a max connections if a user has not set one. This is to prevent us from exploding the number of connections
 	// on the database.
 	setMaxConnectionsIfNotSet(tempDb.ConnPool, tempDbMaxConnections)
 
 	return fn(tempDb)
-}
-
-// tempDbDrops drops temporary databases concurrently with the work that still needs the other
-// results, and joins them before the plan is returned.
-type tempDbDrops struct {
-	logger log.Logger
-	wg     sync.WaitGroup
-}
-
-func (d *tempDbDrops) drop(ctx context.Context, db *tempdb.Database) {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		if err := db.Close(ctx); err != nil {
-			d.logger.Errorf("an error occurred while dropping the temp database: %s", err)
-		}
-	}()
-}
-
-func (d *tempDbDrops) wait() {
-	d.wg.Wait()
 }
 
 func setMaxConnectionsIfNotSet(db *sql.DB, defaultMax int) {
@@ -503,58 +456,17 @@ func clearSkippedPrivileges(s schema.Schema) schema.Schema {
 	return s
 }
 
-// assertMigratedSchemaMatchesExpected compares a schema that came out of a temporary database with
-// the target schema that went through the same create-and-read cycle.
-//
-// PostgreSQL does not always print a definition back the way it parsed it: a trigger whose WHEN
-// condition compares three or more columns as a row is stored as nested ORs and prints that way,
-// but parses back into a flat OR. Comparing the migrated schema with the target as it was read from
-// its source would then report a difference where only the deparse differs. The target is therefore
-// put through the same cycle before the two are compared.
-func assertMigratedSchemaMatchesExpected(migratedSchema, expectedSchema schema.Schema, planOptions *planOptions) error {
-	// Clear privileges from both schemas since privilege statements are skipped during validation
-	// (roles don't exist in temp DB). We make copies to avoid modifying the original schemas.
-	migratedSchema = clearSkippedPrivileges(migratedSchema)
-	expectedSchema = clearSkippedPrivileges(expectedSchema)
-
-	toTargetSchemaStmts, err := generateMigrationStatements(migratedSchema, expectedSchema, planOptions)
-	if err != nil {
-		return fmt.Errorf("building schema diff between migrated database and new schema: %w", err)
+// assertMigratedSchemaMatchesTarget compares the schema the plan produced with the target schema as it
+// was read from its source. The generator has no part in it: a target it had re-created first, or a plan
+// it makes from one schema to the other, would lack exactly what the generator loses.
+func assertMigratedSchemaMatchesTarget(migratedSchema, targetSchema schema.Schema, planOptions *planOptions) error {
+	// Privilege statements are skipped during validation (roles don't exist in temp DB), so privileges are
+	// cleared from copies of both schemas.
+	differences := compareSchemas(clearSkippedPrivileges(migratedSchema), clearSkippedPrivileges(targetSchema), planOptions)
+	if differences != "" {
+		return fmt.Errorf("validating plan failed. the migrated schema differs from the target schema:\n%s", differences)
 	}
-
-	if len(toTargetSchemaStmts) > 0 {
-		var stmtsStrs []string
-		for _, stmt := range toTargetSchemaStmts {
-			stmtsStrs = append(stmtsStrs, stmt.DDL)
-		}
-		return fmt.Errorf("validating plan failed. diff detected:\n%s", strings.Join(stmtsStrs, "\n"))
-	}
-
 	return nil
-}
-
-// schemaFromFreshTempDb reconstructs the schema in a new temporary database and reads it back,
-// which is how validation materializes the current schema (see setSchemaForEmptyDatabase).
-func schemaFromFreshTempDb(
-	ctx context.Context,
-	tempDbFactory tempdb.Factory,
-	drops *tempDbDrops,
-	s schema.Schema,
-	planOptions *planOptions,
-) (schema.Schema, error) {
-	var fetched schema.Schema
-	err := withTempDb(ctx, tempDbFactory, planOptions.logger, drops, func(tempDb *tempdb.Database) error {
-		if err := setSchemaForEmptyDatabase(ctx, tempDb, s, planOptions); err != nil {
-			return fmt.Errorf("inserting schema in temporary database: %w", err)
-		}
-		var err error
-		fetched, err = schemaFromTempDb(ctx, tempDb, planOptions)
-		if err != nil {
-			return fmt.Errorf("fetching schema from temporary database: %w", err)
-		}
-		return nil
-	})
-	return fetched, err
 }
 
 // executeStatementsIgnoreTimeouts executes the statements using the sql connection but ignores any provided timeouts.

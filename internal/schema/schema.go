@@ -58,7 +58,11 @@ type Schema struct {
 	// is the role a plan generated against this schema runs as, so a default privilege scoped to
 	// another target role does not apply to the objects the plan creates. It describes the
 	// session, not the schema, so it is left out of the schema hash.
-	ApplyingRole          string `hash:"ignore"`
+	ApplyingRole string `hash:"ignore"`
+	// ServerVersionNum is the version of the server the schema was read from (`server_version_num`):
+	// it decides which statements a plan may use. It describes the server, not the schema, so it is
+	// left out of the schema hash.
+	ServerVersionNum      int `hash:"ignore"`
 	NamedSchemas          []NamedSchema
 	DefaultPrivileges     []DefaultPrivilege
 	Extensions            []Extension
@@ -246,7 +250,8 @@ func sortByKey[S any](vals []S, getValFn func(S) string) []S {
 }
 
 func (s Schema) Hash() (string, error) {
-	// ApplyingRole is tagged out of the hash: it describes the session, not the schema.
+	// ApplyingRole and ServerVersionNum are tagged out of the hash: they describe the session and the
+	// server, not the schema.
 	hashVal, err := hashstructure.Hash(s.Normalize(), hashstructure.FormatV2, nil)
 	if err != nil {
 		return "", fmt.Errorf("hashing schema: %w", err)
@@ -1190,6 +1195,10 @@ func (s *schemaFetcher) getSchema(ctx context.Context) (Schema, error) {
 	if err != nil {
 		return Schema{}, fmt.Errorf("GetCurrentUser: %w", err)
 	}
+	serverVersionNum, err := s.q.GetServerVersionNum(ctx)
+	if err != nil {
+		return Schema{}, fmt.Errorf("GetServerVersionNum: %w", err)
+	}
 
 	goroutineRunner := s.goroutineRunnerFactory()
 
@@ -1404,6 +1413,7 @@ func (s *schemaFetcher) getSchema(ctx context.Context) (Schema, error) {
 
 	return Schema{
 		ApplyingRole:          applyingRole,
+		ServerVersionNum:      int(serverVersionNum),
 		NamedSchemas:          schemas,
 		DefaultPrivileges:     defaultPrivileges,
 		Extensions:            extensions,

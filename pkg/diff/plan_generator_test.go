@@ -329,7 +329,7 @@ func (suite *planGeneratorTestSuite) TestValidate_RejectsPlanThatLeavesRecreated
 	})
 	suite.Require().Error(err, "validation must reject a plan that leaves the re-created view unpopulated")
 	suite.ErrorContains(err, "validating plan failed")
-	suite.ErrorContains(err, `REFRESH MATERIALIZED VIEW "public"."foobar_view"`)
+	suite.ErrorContains(err, `MaterializedViews["public"."foobar_view"].IsPopulated: migrated false, target true`)
 }
 
 func (suite *planGeneratorTestSuite) TestValidate_RejectsPlanThatDropsTableStorageParameters() {
@@ -393,7 +393,7 @@ func (suite *planGeneratorTestSuite) TestValidate_RejectsPlanThatDropsTableStora
 	})
 	suite.Require().Error(err, "validation must reject a plan that does not carry the table's storage parameters")
 	suite.ErrorContains(err, "validating plan failed")
-	suite.ErrorContains(err, `ALTER TABLE "public"."foobar" SET (fillfactor=70)`)
+	suite.ErrorContains(err, `Tables["public"."foobar"].Options: migrated map[], target map[fillfactor:70]`)
 }
 
 func (suite *planGeneratorTestSuite) TestGenerate_RefreshNamesUnreadableRelationWhenApplyingRoleCannotReadIt() {
